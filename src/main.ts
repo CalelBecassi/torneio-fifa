@@ -531,10 +531,10 @@ function secaoGrupos(estado: EstadoTorneio): HTMLElement[] {
   return chave ? [...cartoes, chave] : cartoes;
 }
 
-/** O nome de uma fase do mata-mata pelo número de partidas nela. */
+/** O nome de uma fase da chave provisória pelo número de partidas (mesmos nomes do mata-mata). */
 function nomeDaFase(partidas: number): string {
   if (partidas === 1) return "Final";
-  if (partidas === 2) return "Semifinais";
+  if (partidas === 2) return "Semifinal";
   if (partidas === 4) return "Quartas de final";
   if (partidas === 8) return "Oitavas de final";
   return `Fase de ${partidas * 2}`;
