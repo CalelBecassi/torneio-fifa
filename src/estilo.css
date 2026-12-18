@@ -296,3 +296,87 @@ body {
   outline: 2px solid var(--destaque);
   outline-offset: 1px;
 }
+
+.iniciar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--borda);
+}
+
+.iniciar .suave {
+  font-size: 0.85rem;
+}
+
+.botao-iniciar {
+  align-self: flex-start;
+}
+
+.botao-iniciar:disabled {
+  cursor: not-allowed;
+}
+
+.rodadas {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.rodadas > .suave {
+  font-size: 0.85rem;
+}
+
+.rodada h3 {
+  margin: 0 0 8px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--destaque);
+}
+
+.partidas {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.partida {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  border-top: 1px solid var(--borda);
+}
+
+.partida:first-child {
+  border-top: none;
+}
+
+.lado {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.lado-primeiro {
+  text-align: right;
+}
+
+.versus {
+  color: var(--texto-suave);
+  font-size: 0.9rem;
+}
+
+.folga {
+  margin: 8px 0 0;
+  padding-top: 8px;
+  border-top: 1px dashed var(--borda);
+  font-size: 0.9rem;
+  color: var(--texto-suave);
+}
+
+.folga strong {
+  color: var(--texto);
+}

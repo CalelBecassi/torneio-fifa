@@ -5,7 +5,11 @@ import type { Session } from "@supabase/supabase-js";
 import {
   adicionarParticipante,
   criarTorneio,
+  faseDoTorneio,
+  iniciarTorneio,
+  nomeDoParticipante,
   participantes,
+  rodadas,
   removerParticipante,
   renomearParticipante,
   tituloDoTorneio,
@@ -177,6 +181,15 @@ async function aoRenomearParticipante(evento: SubmitEvent, id: string): Promise<
   await alterarTorneio((estado) => renomearParticipante(estado, id, nome), { editandoId: null });
 }
 
+async function aoIniciarTorneio(): Promise<void> {
+  const quantos = tela.torneio ? participantes(tela.torneio.estado).length : 0;
+  const confirmou = window.confirm(
+    `Iniciar o torneio com ${quantos} participantes?\n\nOs confrontos serão sorteados e a lista de participantes não poderá mais mudar.`,
+  );
+  if (!confirmou) return;
+  await alterarTorneio((estado) => iniciarTorneio(estado, Math.random), { editandoId: null });
+}
+
 async function aoSair(): Promise<void> {
   try {
     await sair();
@@ -257,14 +270,53 @@ function conteudo(): HTMLElement {
   if (!tela.torneio) {
     main.append(tela.sessao ? formularioDeCriacao() : vazio("O organizador ainda não criou o torneio."));
   } else {
-    main.append(secaoParticipantes(tela.torneio.estado));
+    const estado = tela.torneio.estado;
+    if (faseDoTorneio(estado) === "em-andamento") main.append(secaoRodadas(estado));
+    main.append(secaoParticipantes(estado));
   }
   return main;
 }
 
+function secaoRodadas(estado: EstadoTorneio): HTMLElement {
+  const nome = (id: string) => nomeDoParticipante(estado, id);
+  return el(
+    "section",
+    { class: "rodadas" },
+    el("h2", { class: "titulo-secao" }, "Rodadas"),
+    el(
+      "p",
+      { class: "suave" },
+      "As partidas podem ser jogadas em qualquer ordem; as rodadas são só uma sugestão.",
+    ),
+    ...rodadas(estado).map((rodada) =>
+      el(
+        "article",
+        { class: "cartao rodada" },
+        el("h3", {}, `Rodada ${rodada.numero}`),
+        el(
+          "ul",
+          { class: "partidas" },
+          ...rodada.partidas.map((partida) =>
+            el(
+              "li",
+              { class: "partida" },
+              el("span", { class: "lado lado-primeiro" }, nome(partida.primeiro)),
+              el("span", { class: "versus", "aria-label": "contra" }, "×"),
+              el("span", { class: "lado lado-segundo" }, nome(partida.segundo)),
+            ),
+          ),
+        ),
+        rodada.folga && el("p", { class: "folga" }, "Folga: ", el("strong", {}, nome(rodada.folga))),
+      ),
+    ),
+  );
+}
+
 function secaoParticipantes(estado: EstadoTorneio): HTMLElement {
   const lista = participantes(estado);
-  const organizador = tela.sessao !== null;
+  const inscricoes = faseDoTorneio(estado) === "inscricoes";
+  // Depois do início a lista trava: nem o organizador vê os controles de edição.
+  const organizador = tela.sessao !== null && inscricoes;
 
   const secao = el(
     "section",
@@ -305,6 +357,27 @@ function secaoParticipantes(estado: EstadoTorneio): HTMLElement {
     );
     form.addEventListener("submit", (e) => void aoAdicionarParticipante(e));
     secao.append(form);
+
+    const iniciar = el(
+      "button",
+      { class: "botao botao-iniciar", type: "button", disabled: tela.enviando || lista.length < 2 },
+      "Iniciar torneio",
+    );
+    iniciar.addEventListener("click", () => void aoIniciarTorneio());
+    secao.append(
+      el(
+        "div",
+        { class: "iniciar" },
+        iniciar,
+        el(
+          "p",
+          { class: "suave" },
+          lista.length < 2
+            ? "Cadastre pelo menos 2 participantes para iniciar."
+            : "Ao iniciar, os confrontos são sorteados e a lista de participantes não muda mais.",
+        ),
+      ),
+    );
   }
 
   if (tela.erroParticipante) secao.append(el("p", { class: "erro", role: "alert" }, tela.erroParticipante));
