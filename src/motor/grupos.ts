@@ -3,7 +3,7 @@
 // Só importa tipos de torneio.ts; o que precisa do resto do motor (geração de
 // rodadas, classificação) recebe como parâmetro, para não criar dependência circular.
 
-import type { LinhaClassificacao, Participante, Partida, Rodada } from "./torneio";
+import type { DesempateDoGrupo, LinhaClassificacao, Participante, Partida, Rodada } from "./torneio";
 
 /** Um grupo sorteado ao iniciar: a letra que o identifica e seus participantes (ids). */
 export interface Grupo {
@@ -11,9 +11,21 @@ export interface Grupo {
   participantes: string[];
 }
 
-/** Um grupo com a sua classificação atual, para mostrar na página. */
+/** Um grupo com a sua classificação só pelos critérios de desempate, sem as partidas de desempate. */
+export interface GrupoPorCriterios extends Grupo {
+  classificacao: LinhaClassificacao[];
+  /** Se todas as partidas do grupo já têm placar. */
+  completo: boolean;
+}
+
+/**
+ * Um grupo com a sua classificação atual, já com os desempates resolvidos aplicados,
+ * e os desempates que o grupo precisa (pendentes ou resolvidos).
+ */
 export interface GrupoComClassificacao extends Grupo {
   classificacao: LinhaClassificacao[];
+  /** Os desempates do grupo, na ordem das posições; vazio enquanto falta placar ou sem empate que decida algo. */
+  desempates: DesempateDoGrupo[];
 }
 
 /** Uma partida de grupo, identificada pela letra do grupo. */
@@ -105,16 +117,18 @@ export function gruposComClassificacao(
   participantes: readonly Participante[],
   partidas: readonly Partida[],
   classificar: (participantes: readonly Participante[], partidas: readonly Partida[]) => LinhaClassificacao[],
-): GrupoComClassificacao[] {
+): GrupoPorCriterios[] {
   return grupos.map((grupo) => {
     const membros = new Set(grupo.participantes);
+    const doGrupo = partidas.filter((p) => grupoDaPartida(p) === grupo.letra);
     return {
       letra: grupo.letra,
       participantes: [...grupo.participantes],
       classificacao: classificar(
         participantes.filter((p) => membros.has(p.id)),
-        partidas.filter((p) => grupoDaPartida(p) === grupo.letra),
+        doGrupo,
       ),
+      completo: doGrupo.length > 0 && doGrupo.every((p) => p.placar !== null),
     };
   });
 }
