@@ -215,3 +215,24 @@ describe("correções no mata-mata", () => {
     expect(fasesDaChave(estadoDe(desmarcarWODoMataMata(estado, partida(estado, 1).id)))).toEqual(fasesDaChave(estado));
   });
 });
+
+describe("W.O. e correções numa chave com folga", () => {
+  it("com 5 participantes, o W.O. do único jogo da 1ª fase leva o adversário à semifinal contra quem folgou, e a regra de correção vale", () => {
+    let estado = estadoDe(criarTorneio("Copa", { formato: "mata-mata" }));
+    for (const nome of ["Ana", "Bruno", "Carla", "Davi", "Eva"]) estado = estadoDe(adicionarParticipante(estado, nome));
+    estado = estadoDe(iniciarTorneio(estado, () => 0));
+    const jogo1 = partida(estado, 1);
+
+    estado = estadoDe(marcarWODoMataMata(estado, jogo1.id, jogo1.primeiro!));
+    expect(fasesDaChave(estado)[0]!.partidas).toHaveLength(1);
+    const semifinal = partida(estado, 3);
+    expect([semifinal.primeiro, semifinal.segundo]).toContain(jogo1.segundo);
+    expect([semifinal.primeiro, semifinal.segundo]).not.toContain(null);
+
+    estado = jogar(estado, 3, [1, 0]);
+    expect(apagarPlacarDoMataMata(estado, jogo1.id)).toMatchObject({ ok: false, erro: { codigo: "partida-seguinte-jogada" } });
+    expect(marcarWODoMataMata(estado, jogo1.id, jogo1.primeiro!, 2, 0)).toMatchObject({ ok: false, erro: { codigo: "placar-invalido" } });
+    estado = estadoDe(marcarWODoMataMata(estado, jogo1.id, jogo1.primeiro!, 0, 2));
+    expect(partida(estado, 1).placar).toEqual({ primeiro: 0, segundo: 2 });
+  });
+});

@@ -3,7 +3,7 @@
 // Só importa tipos de torneio.ts; o que precisa do resto do motor (geração de
 // rodadas, classificação) recebe como parâmetro, para não criar dependência circular.
 
-import type { LinhaClassificacao, Participante, Partida, Rodada } from "./torneio";
+import type { DesempateDoGrupo, LinhaClassificacao, Participante, Partida, Rodada } from "./torneio";
 
 /** Um grupo sorteado ao iniciar: a letra que o identifica e seus participantes (ids). */
 export interface Grupo {
@@ -11,9 +11,21 @@ export interface Grupo {
   participantes: string[];
 }
 
-/** Um grupo com a sua classificação atual, para mostrar na página. */
+/** Um grupo com a sua classificação só pelos critérios de desempate, sem as partidas de desempate. */
+export interface GrupoPorCriterios extends Grupo {
+  classificacao: LinhaClassificacao[];
+  /** Se todas as partidas do grupo já têm placar. */
+  completo: boolean;
+}
+
+/**
+ * Um grupo com a sua classificação atual, já com os desempates resolvidos aplicados,
+ * e os desempates que o grupo precisa (pendentes ou resolvidos).
+ */
 export interface GrupoComClassificacao extends Grupo {
   classificacao: LinhaClassificacao[];
+  /** Os desempates do grupo, na ordem das posições; vazio enquanto falta placar ou sem empate que decida algo. */
+  desempates: DesempateDoGrupo[];
 }
 
 /** Uma partida de grupo, identificada pela letra do grupo. */
@@ -105,16 +117,66 @@ export function gruposComClassificacao(
   participantes: readonly Participante[],
   partidas: readonly Partida[],
   classificar: (participantes: readonly Participante[], partidas: readonly Partida[]) => LinhaClassificacao[],
-): GrupoComClassificacao[] {
+): GrupoPorCriterios[] {
   return grupos.map((grupo) => {
     const membros = new Set(grupo.participantes);
+    const doGrupo = partidas.filter((p) => grupoDaPartida(p) === grupo.letra);
     return {
       letra: grupo.letra,
       participantes: [...grupo.participantes],
       classificacao: classificar(
         participantes.filter((p) => membros.has(p.id)),
-        partidas.filter((p) => grupoDaPartida(p) === grupo.letra),
+        doGrupo,
       ),
+      completo: doGrupo.length > 0 && doGrupo.every((p) => p.placar !== null),
     };
   });
+}
+
+/**
+ * O cruzamento fixo estilo Copa: recebe, por grupo (na ordem das letras), a lista
+ * ordenada de classificados e devolve a ordem da chave do mata-mata. Cada par de itens
+ * consecutivos é um confronto da 1ª fase, e cada metade da lista é uma metade da chave.
+ * Os grupos se cruzam em pares (A com B, C com D…): a metade de cima recebe 1X×2Y e a
+ * de baixo 1Y×2X, de modo que os dois classificados de um grupo ficam em metades opostas
+ * e só podem se reencontrar na final. Usa os 2 primeiros de cada grupo.
+ */
+export function cruzamentoDosGrupos<T>(classificadosPorGrupo: readonly (readonly T[])[]): T[] {
+  const cima: T[] = [];
+  const baixo: T[] = [];
+  for (let i = 0; i + 1 < classificadosPorGrupo.length; i += 2) {
+    const [x, y] = [classificadosPorGrupo[i]!, classificadosPorGrupo[i + 1]!];
+    cima.push(x[0]!, y[1]!);
+    baixo.push(y[0]!, x[1]!);
+  }
+  return [...cima, ...baixo];
+}
+
+/** Uma vaga da chave vinda dos grupos: o grupo, a posição nele (1º ou 2º) e quem a ocupa. */
+export interface VagaDaChave {
+  grupo: string;
+  posicao: 1 | 2;
+  participanteId: string;
+}
+
+/** Um confronto da 1ª fase da chave montada a partir dos grupos. */
+export interface ConfrontoDaChave {
+  primeiro: VagaDaChave;
+  segundo: VagaDaChave;
+}
+
+/**
+ * Os confrontos da 1ª fase do mata-mata com os 2 primeiros de cada grupo, na ordem da
+ * chave (cruzamento estilo Copa): os dois primeiros confrontos se enfrentam na fase
+ * seguinte, e assim por diante; a 1ª metade da lista é uma metade da chave.
+ */
+export function chaveDosGrupos(grupos: readonly GrupoComClassificacao[]): ConfrontoDaChave[] {
+  const vagas = cruzamentoDosGrupos(
+    grupos.map((g) =>
+      g.classificacao.slice(0, 2).map((l, i): VagaDaChave => ({ grupo: g.letra, posicao: i === 0 ? 1 : 2, participanteId: l.participanteId })),
+    ),
+  );
+  const confrontos: ConfrontoDaChave[] = [];
+  for (let i = 0; i + 1 < vagas.length; i += 2) confrontos.push({ primeiro: vagas[i]!, segundo: vagas[i + 1]! });
+  return confrontos;
 }

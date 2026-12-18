@@ -636,6 +636,18 @@ body {
   color: var(--destaque);
 }
 
+/* Desempate dentro do cartão de um grupo, abaixo da classificação. */
+.desempate-grupo {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 2px solid var(--destaque);
+}
+
+.desempate-grupo h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
 /* ── W.O. ─────────────────────────────────────────────────────────────── */
 
 .marca-wo {

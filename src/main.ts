@@ -6,6 +6,7 @@ import {
   adicionarParticipante,
   apagarPlacar,
   campeoes,
+  chaveProvisoria,
   encerrarTorneio,
   podeEncerrar,
   classificacao,
@@ -31,6 +32,7 @@ import {
   desmarcarWODoMataMata,
   apagarPlacarDoMataMata,
   lancarPlacarDoDesempate,
+  lancarPlacarDoDesempateDoGrupo,
   marcarWO,
   statusDoTorneio,
   iniciarTorneio,
@@ -41,10 +43,12 @@ import {
   rodadasDosGrupos,
   situacaoDoDesempate,
   sortearDesempate,
+  sortearDesempateDoGrupo,
   sorteioDoDesempate,
   removerParticipante,
   renomearParticipante,
   tituloDoTorneio,
+  type DesempateDoGrupo,
   type EscolhaDeDesempate,
   type EstadoTorneio,
   type FaseDaChave,
@@ -59,6 +63,7 @@ import {
   type PartidaDaChave,
   type PartidaDeDesempate,
   type Resultado,
+  type VagaDaChave,
 } from "./motor/torneio";
 import {
   aoMudarSessao,
@@ -332,7 +337,20 @@ async function aoSortearDesempate(): Promise<void> {
   await alterarTorneio((estado) => sortearDesempate(estado, Math.random), {}, undefined, "erroDesempate");
 }
 
+/** O desempate de grupo (letra e posição) cujo sorteio foi pedido por último: é nele que um erro aparece. */
+let desempateDoGrupoAcionado = "";
+
+async function aoSortearDesempateDoGrupo(grupo: string, posicao: number): Promise<void> {
+  const confirmou = window.confirm(
+    `Fazer o sorteio de desempate do grupo ${grupo}?\n\nO sorteio monta o mata-mata entre os empatados e não poderá ser refeito.`,
+  );
+  if (!confirmou) return;
+  desempateDoGrupoAcionado = `${grupo}${posicao}`;
+  await alterarTorneio((estado) => sortearDesempateDoGrupo(estado, grupo, posicao, Math.random), {}, undefined, "erroDesempate");
+}
+
 function abrirPlacarDoDesempate(partidaId: string): void {
+  desempateDoGrupoAcionado = "";
   camposParaLimpar.add("desempate-primeiro").add("desempate-segundo").add("penaltis-primeiro").add("penaltis-segundo");
   focarGols = true;
   atualizar({ ...EDITORES_FECHADOS, editandoDesempateId: partidaId, erroDesempate: null });
@@ -341,7 +359,10 @@ function abrirPlacarDoDesempate(partidaId: string): void {
 async function aoSalvarPlacarDoDesempate(evento: SubmitEvent, partidaId: string): Promise<void> {
   const { gols, penaltis } = lerPlacarComPenaltis(evento);
   await alterarTorneio(
-    (estado) => lancarPlacarDoDesempate(estado, partidaId, gols.primeiro, gols.segundo, penaltis),
+    (estado) =>
+      formatoDoTorneio(estado) === "grupos-e-mata-mata"
+        ? lancarPlacarDoDesempateDoGrupo(estado, partidaId, gols.primeiro, gols.segundo, penaltis)
+        : lancarPlacarDoDesempate(estado, partidaId, gols.primeiro, gols.segundo, penaltis),
     { editandoDesempateId: null },
     undefined,
     "erroDesempate",
@@ -550,9 +571,132 @@ function conteudo(): HTMLElement {
   return main;
 }
 
-/** A classificação de cada grupo, um cartão por grupo, na ordem das letras. */
+/**
+ * A classificação de cada grupo, um cartão por grupo, na ordem das letras, já com os
+ * desempates resolvidos aplicados e, abaixo da tabela, os desempates do grupo; e a chave provisória.
+ */
 function secaoGrupos(estado: EstadoTorneio): HTMLElement[] {
-  return gruposDoTorneio(estado).map((grupo) => secaoClassificacao(grupo.classificacao, `Grupo ${grupo.letra}`));
+  const cartoes = gruposDoTorneio(estado).map((grupo) => {
+    const cartao = secaoClassificacao(grupo.classificacao, `Grupo ${grupo.letra}`);
+    cartao.append(...grupo.desempates.map((d) => blocoDesempateDoGrupo(estado, d)));
+    return cartao;
+  });
+  const chave = secaoChaveProvisoria(estado);
+  return chave ? [...cartoes, chave] : cartoes;
+}
+
+/** Um desempate de grupo: quem empatou, o sorteio (se 3 ou mais), as partidas e o resultado. */
+function blocoDesempateDoGrupo(estado: EstadoTorneio, desempate: DesempateDoGrupo): HTMLElement {
+  const { grupo, posicao, situacao, sorteio } = desempate;
+  const organizador = podeEditar(estado);
+  const decide = posicao === 1 ? "o 1º lugar do grupo (cruzamento)" : "o 2º lugar do grupo (vaga no mata-mata)";
+  const bloco = el(
+    "div",
+    { class: "desempate desempate-grupo" },
+    el("h3", {}, `Desempate do ${posicao}º lugar`),
+    situacao.tipo !== "sem-empate" &&
+      el(
+        "p",
+        { class: "suave" },
+        `${listaDeNomes(estado, situacao.empatados)} terminaram empatados em todos os critérios. A partida de desempate decide ${decide}.`,
+      ),
+  );
+
+  if (situacao.tipo === "aguardando-sorteio") {
+    bloco.append(
+      el("p", {}, "Um sorteio de desempate monta o mata-mata entre os empatados: quem ficar sem par espera na fase seguinte."),
+    );
+    if (organizador) {
+      const sortear = el("button", { class: "botao", type: "button", disabled: tela.enviando }, "Sortear");
+      sortear.addEventListener("click", () => void aoSortearDesempateDoGrupo(grupo, posicao));
+      bloco.append(el("div", { class: "acoes" }, sortear));
+    } else {
+      bloco.append(el("p", {}, "O organizador vai fazer o sorteio."));
+    }
+  }
+
+  if (sorteio) {
+    bloco.append(
+      el(
+        "p",
+        { class: "resultado-sorteio" },
+        "Sorteio de desempate: ",
+        el("strong", {}, sorteio.ordem.map((id) => nomeDoParticipante(estado, id)).join(", ")),
+      ),
+      ...sorteio.fases.map((fase) => faseDoMataMata(estado, fase, organizador)),
+    );
+  } else if (desempateEmAndamentoOuResolvido(situacao)) {
+    bloco.append(
+      el("ul", { class: "partidas" }, ...situacao.partidas.map((p) => linhaPartidaDeDesempate(estado, p, organizador))),
+    );
+  }
+
+  if (situacao.tipo === "resolvido") {
+    bloco.append(
+      el(
+        "p",
+        { class: "resultado-desempate" },
+        `${listaDeNomes(estado, situacao.campeoes)} venceu o desempate e fica com o ${posicao}º lugar do grupo ${grupo}.`,
+      ),
+    );
+  }
+
+  if (tela.erroDesempate && tela.editandoDesempateId === null && desempateDoGrupoAcionado === `${grupo}${posicao}`) {
+    bloco.append(el("p", { class: "erro", role: "alert" }, tela.erroDesempate));
+  }
+  return bloco;
+}
+
+/** O nome de uma fase da chave provisória pelo número de partidas (mesmos nomes do mata-mata). */
+function nomeDaFase(partidas: number): string {
+  if (partidas === 1) return "Final";
+  if (partidas === 2) return "Semifinal";
+  if (partidas === 4) return "Quartas de final";
+  if (partidas === 8) return "Oitavas de final";
+  return `Fase de ${partidas * 2}`;
+}
+
+/**
+ * A chave do mata-mata com quem estaria classificado se a fase de grupos acabasse agora:
+ * os confrontos da 1ª fase, com a posição no grupo, e o caminho até a final.
+ */
+function secaoChaveProvisoria(estado: EstadoTorneio): HTMLElement | null {
+  const confrontos = chaveProvisoria(estado);
+  if (confrontos.length === 0) return null;
+  const vaga = (v: VagaDaChave) => `${nomeDoParticipante(estado, v.participanteId)} (${v.posicao}º ${v.grupo})`;
+  const linha = (primeiro: string, segundo: string) =>
+    el(
+      "li",
+      { class: "partida" },
+      el("span", { class: "lado lado-primeiro" }, primeiro),
+      el("span", { class: "versus" }, "×"),
+      el("span", { class: "lado lado-segundo" }, segundo),
+    );
+  const fase = (partidas: number, linhas: HTMLElement[]) =>
+    el("div", { class: "fase-mata-mata" }, el("h3", {}, nomeDaFase(partidas)), el("ul", { class: "partidas" }, ...linhas));
+
+  const fases = [fase(confrontos.length, confrontos.map((c) => linha(vaga(c.primeiro), vaga(c.segundo))))];
+  // Nas fases seguintes, os vencedores de cada par de jogos da fase anterior se enfrentam.
+  let jogosAntes = 0;
+  for (let anteriores = confrontos.length; anteriores > 1; anteriores /= 2) {
+    const linhas = Array.from({ length: anteriores / 2 }, (_, i) =>
+      linha(`Vencedor do jogo ${jogosAntes + 2 * i + 1}`, `Vencedor do jogo ${jogosAntes + 2 * i + 2}`),
+    );
+    fases.push(fase(anteriores / 2, linhas));
+    jogosAntes += anteriores;
+  }
+
+  return el(
+    "section",
+    { class: "cartao chave-provisoria" },
+    el("h2", { class: "titulo-secao" }, "Chave provisória do mata-mata"),
+    el(
+      "p",
+      { class: "suave" },
+      "Provisória: mostra quem avançaria se a fase de grupos acabasse agora (os 2 primeiros de cada grupo). Muda a cada placar lançado.",
+    ),
+    el("div", { class: "rodadas" }, ...fases),
+  );
 }
 
 function secaoClassificacao(linhas: readonly LinhaClassificacao[], titulo: string): HTMLElement {
@@ -948,6 +1092,17 @@ function faseDaChave(estado: EstadoTorneio, fase: FaseDaChave): HTMLElement {
     { class: "cartao rodada" },
     el("h3", {}, fase.nome),
     el("ul", { class: "partidas" }, ...fase.partidas.map((partida) => linhaPartidaDaChave(estado, partida))),
+    fase.folgas.length > 0
+      ? el(
+          "p",
+          { class: "folga" },
+          fase.folgas.length === 1 ? "De folga, avança direto: " : "De folga, avançam direto: ",
+          ...fase.folgas.flatMap((id, i) => [
+            ...(i > 0 ? [i === fase.folgas.length - 1 ? " e " : ", "] : []),
+            el("strong", {}, nomeDoParticipante(estado, id)),
+          ]),
+        )
+      : null,
   );
 }
 
