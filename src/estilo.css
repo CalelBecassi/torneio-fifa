@@ -721,3 +721,15 @@ body {
   line-height: 1.2;
   overflow-wrap: anywhere;
 }
+
+/* ── Grupos ───────────────────────────────────────────────────────────── */
+
+.etiqueta-grupo {
+  display: block;
+  padding-top: 6px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--texto-suave);
+}
