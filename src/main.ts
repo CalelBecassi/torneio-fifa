@@ -26,6 +26,7 @@ import {
   escolherDesempate,
   lancarPlacar,
   lancarPlacarDoDesempate,
+  lancarPlacarDoDesempateDoGrupo,
   marcarWO,
   statusDoTorneio,
   iniciarTorneio,
@@ -36,10 +37,12 @@ import {
   rodadasDosGrupos,
   situacaoDoDesempate,
   sortearDesempate,
+  sortearDesempateDoGrupo,
   sorteioDoDesempate,
   removerParticipante,
   renomearParticipante,
   tituloDoTorneio,
+  type DesempateDoGrupo,
   type EscolhaDeDesempate,
   type EstadoTorneio,
   type FaseDoMataMata,
@@ -320,7 +323,20 @@ async function aoSortearDesempate(): Promise<void> {
   await alterarTorneio((estado) => sortearDesempate(estado, Math.random), {}, undefined, "erroDesempate");
 }
 
+/** O desempate de grupo (letra e posição) cujo sorteio foi pedido por último: é nele que um erro aparece. */
+let desempateDoGrupoAcionado = "";
+
+async function aoSortearDesempateDoGrupo(grupo: string, posicao: number): Promise<void> {
+  const confirmou = window.confirm(
+    `Fazer o sorteio de desempate do grupo ${grupo}?\n\nO sorteio monta o mata-mata entre os empatados e não poderá ser refeito.`,
+  );
+  if (!confirmou) return;
+  desempateDoGrupoAcionado = `${grupo}${posicao}`;
+  await alterarTorneio((estado) => sortearDesempateDoGrupo(estado, grupo, posicao, Math.random), {}, undefined, "erroDesempate");
+}
+
 function abrirPlacarDoDesempate(partidaId: string): void {
+  desempateDoGrupoAcionado = "";
   camposParaLimpar.add("desempate-primeiro").add("desempate-segundo").add("penaltis-primeiro").add("penaltis-segundo");
   focarGols = true;
   atualizar({ ...EDITORES_FECHADOS, editandoDesempateId: partidaId, erroDesempate: null });
@@ -337,7 +353,10 @@ async function aoSalvarPlacarDoDesempate(evento: SubmitEvent, partidaId: string)
     ? { primeiro: lerGols(dados.get("penaltis-primeiro")), segundo: lerGols(dados.get("penaltis-segundo")) }
     : null;
   await alterarTorneio(
-    (estado) => lancarPlacarDoDesempate(estado, partidaId, primeiro, segundo, penaltis),
+    (estado) =>
+      formatoDoTorneio(estado) === "grupos-e-mata-mata"
+        ? lancarPlacarDoDesempateDoGrupo(estado, partidaId, primeiro, segundo, penaltis)
+        : lancarPlacarDoDesempate(estado, partidaId, primeiro, segundo, penaltis),
     { editandoDesempateId: null },
     undefined,
     "erroDesempate",
@@ -504,9 +523,78 @@ function conteudo(): HTMLElement {
   return main;
 }
 
-/** A classificação de cada grupo, um cartão por grupo, na ordem das letras. */
+/**
+ * A classificação de cada grupo, um cartão por grupo, na ordem das letras, já com os
+ * desempates resolvidos aplicados e, abaixo da tabela, os desempates do grupo.
+ */
 function secaoGrupos(estado: EstadoTorneio): HTMLElement[] {
-  return gruposDoTorneio(estado).map((grupo) => secaoClassificacao(grupo.classificacao, `Grupo ${grupo.letra}`));
+  return gruposDoTorneio(estado).map((grupo) => {
+    const cartao = secaoClassificacao(grupo.classificacao, `Grupo ${grupo.letra}`);
+    cartao.append(...grupo.desempates.map((d) => blocoDesempateDoGrupo(estado, d)));
+    return cartao;
+  });
+}
+
+/** Um desempate de grupo: quem empatou, o sorteio (se 3 ou mais), as partidas e o resultado. */
+function blocoDesempateDoGrupo(estado: EstadoTorneio, desempate: DesempateDoGrupo): HTMLElement {
+  const { grupo, posicao, situacao, sorteio } = desempate;
+  const organizador = podeEditar(estado);
+  const decide = posicao === 1 ? "o 1º lugar do grupo (cruzamento)" : "o 2º lugar do grupo (vaga no mata-mata)";
+  const bloco = el(
+    "div",
+    { class: "desempate desempate-grupo" },
+    el("h3", {}, `Desempate do ${posicao}º lugar`),
+    situacao.tipo !== "sem-empate" &&
+      el(
+        "p",
+        { class: "suave" },
+        `${listaDeNomes(estado, situacao.empatados)} terminaram empatados em todos os critérios. A partida de desempate decide ${decide}.`,
+      ),
+  );
+
+  if (situacao.tipo === "aguardando-sorteio") {
+    bloco.append(
+      el("p", {}, "Um sorteio de desempate monta o mata-mata entre os empatados: quem ficar sem par espera na fase seguinte."),
+    );
+    if (organizador) {
+      const sortear = el("button", { class: "botao", type: "button", disabled: tela.enviando }, "Sortear");
+      sortear.addEventListener("click", () => void aoSortearDesempateDoGrupo(grupo, posicao));
+      bloco.append(el("div", { class: "acoes" }, sortear));
+    } else {
+      bloco.append(el("p", {}, "O organizador vai fazer o sorteio."));
+    }
+  }
+
+  if (sorteio) {
+    bloco.append(
+      el(
+        "p",
+        { class: "resultado-sorteio" },
+        "Sorteio de desempate: ",
+        el("strong", {}, sorteio.ordem.map((id) => nomeDoParticipante(estado, id)).join(", ")),
+      ),
+      ...sorteio.fases.map((fase) => faseDoMataMata(estado, fase, organizador)),
+    );
+  } else if (desempateEmAndamentoOuResolvido(situacao)) {
+    bloco.append(
+      el("ul", { class: "partidas" }, ...situacao.partidas.map((p) => linhaPartidaDeDesempate(estado, p, organizador))),
+    );
+  }
+
+  if (situacao.tipo === "resolvido") {
+    bloco.append(
+      el(
+        "p",
+        { class: "resultado-desempate" },
+        `${listaDeNomes(estado, situacao.campeoes)} venceu o desempate e fica com o ${posicao}º lugar do grupo ${grupo}.`,
+      ),
+    );
+  }
+
+  if (tela.erroDesempate && tela.editandoDesempateId === null && desempateDoGrupoAcionado === `${grupo}${posicao}`) {
+    bloco.append(el("p", { class: "erro", role: "alert" }, tela.erroDesempate));
+  }
+  return bloco;
 }
 
 function secaoClassificacao(linhas: readonly LinhaClassificacao[], titulo: string): HTMLElement {
