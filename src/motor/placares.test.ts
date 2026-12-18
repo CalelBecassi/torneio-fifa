@@ -177,8 +177,9 @@ describe("classificação", () => {
 
     expect(classificacao(estado).map((l) => [l.posicao, l.nome, l.pontos])).toEqual([
       [1, "Carla", 6],
-      [2, "Ana", 1],
+      // Pontos iguais: Bruno fica na frente pelo saldo (-1 contra -2).
       [2, "Bruno", 1],
+      [3, "Ana", 1],
     ]);
   });
 

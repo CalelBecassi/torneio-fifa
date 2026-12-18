@@ -248,13 +248,55 @@ export function apagarPlacar(estado: EstadoTorneio, partidaId: string): Resultad
 const PONTOS_VITORIA = 3;
 const PONTOS_EMPATE = 1;
 
+type Estatisticas = Omit<LinhaClassificacao, "posicao" | "participanteId" | "nome">;
+
+/** Pontos, vitórias, saldo e gols marcados, nessa ordem; negativo se `a` fica na frente. */
+function compararPorCriterios(a: Estatisticas, b: Estatisticas): number {
+  return b.pontos - a.pontos || b.vitorias - a.vitorias || b.saldo - a.saldo || b.golsPro - a.golsPro;
+}
+
 /**
  * A classificação atual, com todos os participantes desde o início.
- * Ordenada por pontos; com pontos iguais, ficam na mesma posição, na ordem de cadastro.
+ * Ordem: pontos, vitórias, saldo de gols, gols marcados e confronto direto (uma
+ * mini-classificação, pelos mesmos critérios, só com as partidas entre os empatados).
+ * Quem continua empatado em tudo fica na mesma posição (posição dividida), na ordem de cadastro.
  */
 export function classificacao(estado: EstadoTorneio): LinhaClassificacao[] {
+  const partidas = estado.rodadas.flatMap((r) => r.partidas);
+  const linhas = estatisticas(estado.participantes, partidas);
+
+  // sort é estável: empatados mantêm a ordem de cadastro.
+  const ordenadas = [...linhas.values()].sort(compararPorCriterios);
+  const resultado: LinhaClassificacao[] = [];
+  for (let inicio = 0; inicio < ordenadas.length; ) {
+    let fim = inicio + 1;
+    while (fim < ordenadas.length && compararPorCriterios(ordenadas[inicio]!, ordenadas[fim]!) === 0) fim++;
+    const empatados = ordenadas.slice(inicio, fim);
+    const ids = new Set(empatados.map((l) => l.participanteId));
+    const confronto = estatisticas(
+      empatados.map((l) => ({ id: l.participanteId, nome: l.nome })),
+      partidas.filter((p) => ids.has(p.primeiro) && ids.has(p.segundo)),
+    );
+    const doConfronto = (l: LinhaClassificacao) => confronto.get(l.participanteId)!;
+    const compararConfronto = (a: LinhaClassificacao, b: LinhaClassificacao) =>
+      compararPorCriterios(doConfronto(a), doConfronto(b));
+    const grupo = [...empatados].sort(compararConfronto);
+    for (const linha of grupo) {
+      linha.posicao = 1 + inicio + grupo.filter((outra) => compararConfronto(outra, linha) < 0).length;
+    }
+    resultado.push(...grupo);
+    inicio = fim;
+  }
+  return resultado;
+}
+
+/** Estatísticas de cada participante, contando só as partidas dadas que já têm placar. */
+function estatisticas(
+  participantes: readonly Participante[],
+  partidas: readonly Partida[],
+): Map<string, LinhaClassificacao> {
   const linhas = new Map<string, LinhaClassificacao>(
-    estado.participantes.map((p) => [
+    participantes.map((p) => [
       p.id,
       {
         posicao: 0,
@@ -290,20 +332,12 @@ export function classificacao(estado: EstadoTorneio): LinhaClassificacao[] {
     }
   };
 
-  for (const rodada of estado.rodadas) {
-    for (const partida of rodada.partidas) {
-      if (!partida.placar) continue;
-      registrar(partida.primeiro, partida.placar.primeiro, partida.placar.segundo);
-      registrar(partida.segundo, partida.placar.segundo, partida.placar.primeiro);
-    }
+  for (const partida of partidas) {
+    if (!partida.placar) continue;
+    registrar(partida.primeiro, partida.placar.primeiro, partida.placar.segundo);
+    registrar(partida.segundo, partida.placar.segundo, partida.placar.primeiro);
   }
-
-  // sort é estável: com pontos iguais, mantém a ordem de cadastro.
-  const ordenadas = [...linhas.values()].sort((a, b) => b.pontos - a.pontos);
-  for (const linha of ordenadas) {
-    linha.posicao = 1 + ordenadas.filter((outra) => outra.pontos > linha.pontos).length;
-  }
-  return ordenadas;
+  return linhas;
 }
 
 /** O nome atual de um participante, a partir do id usado nas partidas. */
