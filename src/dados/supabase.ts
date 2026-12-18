@@ -55,6 +55,36 @@ export async function salvarTorneio(id: string, estado: EstadoTorneio): Promise<
   if (!data || data.length === 0) throw new Error("Nada foi salvo: entre como organizador.");
 }
 
+/**
+ * Avisa sempre que algum torneio muda, para a página recarregar o atual.
+ * Também avisa se a conexão em tempo real caiu ou voltou. Chamar uma única vez.
+ */
+export function assinarMudancas(callbacks: {
+  aoMudar: () => void;
+  aoMudarConexao: (conectado: boolean) => void;
+}): void {
+  let jaConectou = false;
+  // Ao abrir, a conexão costuma cair e voltar uma vez enquanto o login é lido:
+  // só avisa que está sem conexão se ela não vier logo.
+  const limiteInicial = setTimeout(() => {
+    if (!jaConectou) callbacks.aoMudarConexao(false);
+  }, 10_000);
+  supabase
+    .channel("torneios")
+    .on("postgres_changes", { event: "*", schema: "public", table: "torneios" }, () => callbacks.aoMudar())
+    .subscribe((status) => {
+      if (status === "SUBSCRIBED") {
+        clearTimeout(limiteInicial);
+        // Ao reconectar, pode ter havido mudanças enquanto a conexão estava fora.
+        if (jaConectou) callbacks.aoMudar();
+        jaConectou = true;
+        callbacks.aoMudarConexao(true);
+      } else if (jaConectou) {
+        callbacks.aoMudarConexao(false);
+      }
+    });
+}
+
 export async function entrar(email: string, senha: string): Promise<void> {
   const { error } = await supabase.auth.signInWithPassword({ email, password: senha });
   if (error) throw error;

@@ -15,6 +15,7 @@ import {
 } from "./motor/torneio";
 import {
   aoMudarSessao,
+  assinarMudancas,
   carregarTorneioAtual,
   entrar,
   guardarNovoTorneio,
@@ -29,6 +30,8 @@ const LIMITE_CARREGAMENTO_MS = 10_000;
 interface Tela {
   carregando: boolean;
   falhaAoCarregar: boolean;
+  /** A conexão em tempo real caiu: o que aparece pode estar desatualizado. */
+  semTempoReal: boolean;
   torneio: TorneioGuardado | null;
   sessao: Session | null;
   mostrandoLogin: boolean;
@@ -43,6 +46,7 @@ interface Tela {
 const tela: Tela = {
   carregando: true,
   falhaAoCarregar: false,
+  semTempoReal: false,
   torneio: null,
   sessao: null,
   mostrandoLogin: false,
@@ -86,6 +90,23 @@ async function carregar(): Promise<void> {
     atualizar({ carregando: false, falhaAoCarregar: true });
   } finally {
     clearTimeout(limite);
+  }
+}
+
+/** Busca o torneio atual depois de um aviso em tempo real; só redesenha se algo mudou. */
+async function aoMudarNoServidor(): Promise<void> {
+  if (tela.carregando) return void carregar();
+  try {
+    const torneio = await carregarTorneioAtual();
+    if (JSON.stringify(torneio) === JSON.stringify(tela.torneio)) return;
+    const editandoAindaExiste = torneio?.estado.participantes.some((p) => p.id === tela.editandoId) ?? false;
+    atualizar({
+      torneio,
+      falhaAoCarregar: false,
+      editandoId: editandoAindaExiste ? tela.editandoId : null,
+    });
+  } catch {
+    atualizar({ falhaAoCarregar: true });
   }
 }
 
@@ -212,6 +233,16 @@ function conteudo(): HTMLElement {
         { class: "aviso", role: "alert" },
         el("p", {}, "Não foi possível carregar os dados. O que aparece aqui pode estar desatualizado."),
         tentar,
+      ),
+    );
+  }
+
+  if (tela.semTempoReal && !tela.falhaAoCarregar) {
+    main.append(
+      el(
+        "div",
+        { class: "aviso", role: "status" },
+        el("p", {}, "Sem conexão em tempo real. O que aparece aqui pode estar desatualizado; tentando reconectar…"),
       ),
     );
   }
@@ -395,3 +426,10 @@ function botaoTexto(texto: string, aoClicar: () => void): HTMLButtonElement {
 aoMudarSessao((sessao) => atualizar({ sessao }));
 desenhar();
 void carregar();
+assinarMudancas({
+  aoMudar: () => void aoMudarNoServidor(),
+  aoMudarConexao: (conectado) => {
+    if (tela.semTempoReal === !conectado) return;
+    atualizar({ semTempoReal: !conectado });
+  },
+});
