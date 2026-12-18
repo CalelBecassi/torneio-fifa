@@ -17,6 +17,8 @@ export interface ResultadoNaChave {
   placar: Gols | null;
   /** Só existe quando o placar empatou; nunca empatado. */
   penaltis: Gols | null;
+  /** Id de quem não jogou, quando a partida foi W.O.; null numa partida normal. */
+  wo: string | null;
 }
 
 /**
@@ -47,6 +49,8 @@ export interface PartidaDaChave {
   origemDoSegundo: number | null;
   placar: Gols | null;
   penaltis: Gols | null;
+  /** Id de quem não jogou, quando a partida foi W.O.; null numa partida normal. */
+  wo: string | null;
   /** O vencedor, no placar ou nos pênaltis; null se ainda não foi jogada. */
   vencedor: string | null;
 }
@@ -105,7 +109,7 @@ export function ordemComFolgas(sorteados: readonly string[]): (string | null)[] 
 export function montarChave(ordem: readonly (string | null)[]): ChaveDoMataMata {
   const participantes = ordem.filter((id) => id !== null).length;
   const partidas: ResultadoNaChave[] = [];
-  for (let i = 1; i < participantes; i++) partidas.push({ id: `m${i}`, placar: null, penaltis: null });
+  for (let i = 1; i < participantes; i++) partidas.push({ id: `m${i}`, placar: null, penaltis: null, wo: null });
   return { ordem: [...ordem], partidas };
 }
 
@@ -147,7 +151,7 @@ export function fasesDe(chave: ChaveDoMataMata): FaseDaChave[] {
         continue;
       }
       numero += 1;
-      const { id, placar, penaltis } = resultado(numero);
+      const { id, placar, penaltis, wo } = resultado(numero);
       partidas.push({
         id,
         numero,
@@ -157,6 +161,7 @@ export function fasesDe(chave: ChaveDoMataMata): FaseDaChave[] {
         origemDoSegundo: b.origem,
         placar,
         penaltis,
+        wo,
         vencedor: vencedorDe(a.participante, b.participante, placar, penaltis),
       });
       proximos.push({ participante: partidas[partidas.length - 1]!.vencedor, origem: numero, vazio: false });
@@ -171,7 +176,13 @@ export function fasesDe(chave: ChaveDoMataMata): FaseDaChave[] {
 export interface FalhaNaChave {
   codigo: Extract<
     CodigoDeErro,
-    "placar-invalido" | "penaltis-obrigatorios" | "penaltis-empatados" | "partida-inexistente" | "partida-indefinida" | "partida-seguinte-jogada"
+    | "placar-invalido"
+    | "penaltis-obrigatorios"
+    | "penaltis-empatados"
+    | "partida-inexistente"
+    | "partida-indefinida"
+    | "partida-seguinte-jogada"
+    | "participante-inexistente"
   >;
   mensagem: string;
 }
@@ -200,8 +211,7 @@ function validarPlacar(placar: Gols, penaltis: Gols | null): FalhaNaChave | null
 
 /**
  * Lança ou corrige o placar de uma partida da chave. Se empatar, os pênaltis decidem; se
- * não empatar, são ignorados. O vencedor ocupa seu lugar na partida seguinte. Uma correção
- * que troca o vencedor só é aceita enquanto a partida seguinte ainda não tem placar.
+ * não empatar, são ignorados. A partida fica normal: se era W.O., deixa de ser.
  */
 export function comPlacar(
   chave: ChaveDoMataMata,
@@ -211,20 +221,92 @@ export function comPlacar(
 ): ChaveDoMataMata | FalhaNaChave {
   const invalido = validarPlacar(placar, penaltis);
   if (invalido) return invalido;
+  const empatou = placar.primeiro === placar.segundo;
+  return comResultado(chave, partidaId, () => ({
+    id: partidaId,
+    placar: { ...placar },
+    penaltis: empatou && penaltis ? { ...penaltis } : null,
+    wo: null,
+  }));
+}
+
+/** O placar sugerido para um W.O.: 3 x 0 para o adversário de quem não jogou. */
+function placarPadraoDoWO(partida: PartidaDaChave, ausenteId: string): Gols {
+  return partida.primeiro === ausenteId ? { primeiro: 0, segundo: 3 } : { primeiro: 3, segundo: 0 };
+}
+
+/**
+ * Marca a partida como W.O. de quem não jogou: o adversário vence, sem pênaltis. Sem gols
+ * informados, usa o placar padrão (3 x 0 para o adversário); informados, precisam dar a
+ * vitória ao adversário.
+ */
+export function comWO(
+  chave: ChaveDoMataMata,
+  partidaId: string,
+  ausenteId: string,
+  placar: Gols | null,
+): ChaveDoMataMata | FalhaNaChave {
+  return comResultado(chave, partidaId, (atual) => {
+    if (ausenteId !== atual.primeiro && ausenteId !== atual.segundo) {
+      return { codigo: "participante-inexistente", mensagem: "Escolha um dos dois participantes da partida." };
+    }
+    const gols = placar ?? placarPadraoDoWO(atual, ausenteId);
+    if (!golsValidos(gols.primeiro) || !golsValidos(gols.segundo)) {
+      return { codigo: "placar-invalido", mensagem: "Os gols precisam ser números inteiros, de 0 para cima." };
+    }
+    const [golsAusente, golsAdversario] =
+      atual.primeiro === ausenteId ? [gols.primeiro, gols.segundo] : [gols.segundo, gols.primeiro];
+    if (golsAdversario <= golsAusente) {
+      return { codigo: "placar-invalido", mensagem: "No W.O., o placar precisa dar a vitória ao adversário de quem não jogou." };
+    }
+    return { id: partidaId, placar: { ...gols }, penaltis: null, wo: ausenteId };
+  });
+}
+
+const NAO_JOGADA = { placar: null, penaltis: null, wo: null };
+
+/** Apaga o placar (e o W.O., se houver), devolvendo a partida ao estado de não jogada. */
+export function semResultado(chave: ChaveDoMataMata, partidaId: string): ChaveDoMataMata | FalhaNaChave {
+  return comResultado(chave, partidaId, () => ({ id: partidaId, ...NAO_JOGADA }));
+}
+
+/**
+ * Desmarca o W.O.: no mata-mata, sem o W.O. a partida volta a não jogada (não há vencedor
+ * até um novo placar). Numa partida que não é W.O., nada muda.
+ */
+export function semWO(chave: ChaveDoMataMata, partidaId: string): ChaveDoMataMata | FalhaNaChave {
+  return comResultado(chave, partidaId, (atual) =>
+    atual.wo === null
+      ? { id: partidaId, placar: atual.placar, penaltis: atual.penaltis, wo: null }
+      : { id: partidaId, ...NAO_JOGADA },
+  );
+}
+
+/**
+ * A regra de correção do mata-mata, comum a placar, W.O. e apagar: o vencedor ocupa seu
+ * lugar na partida seguinte. Uma mudança que mantém o vencedor é sempre aceita; uma que
+ * troca ou tira o vencedor só é aceita enquanto a partida seguinte ainda não tem placar.
+ */
+function comResultado(
+  chave: ChaveDoMataMata,
+  partidaId: string,
+  novoResultado: (atual: PartidaDaChave) => ResultadoNaChave | FalhaNaChave,
+): ChaveDoMataMata | FalhaNaChave {
   const partidas = fasesDe(chave).flatMap((f) => f.partidas);
   const atual = partidas.find((p) => p.id === partidaId);
   if (!atual) return { codigo: "partida-inexistente", mensagem: "Essa partida não existe." };
   if (atual.primeiro === null || atual.segundo === null) {
     return { codigo: "partida-indefinida", mensagem: "Essa partida ainda espera os vencedores dos jogos anteriores." };
   }
-  const empatou = placar.primeiro === placar.segundo;
-  const novo: ResultadoNaChave = { id: partidaId, placar: { ...placar }, penaltis: empatou && penaltis ? { ...penaltis } : null };
+  const novo = novoResultado(atual);
+  if ("codigo" in novo) return novo;
   const seguinte = partidas.find((p) => p.origemDoPrimeiro === atual.numero || p.origemDoSegundo === atual.numero);
   const novoVencedor = vencedorDe(atual.primeiro, atual.segundo, novo.placar, novo.penaltis);
   if (seguinte?.placar && atual.vencedor !== novoVencedor) {
+    const mudanca = novoVencedor === null ? "Essa partida ficaria sem vencedor" : "Essa correção muda o vencedor";
     return {
       codigo: "partida-seguinte-jogada",
-      mensagem: `Essa correção muda o vencedor, mas o jogo ${seguinte.numero} já tem placar. Apague aquele placar antes.`,
+      mensagem: `${mudanca}, mas o jogo ${seguinte.numero} já tem placar. Apague aquele placar antes.`,
     };
   }
   return { ...chave, partidas: chave.partidas.map((p) => (p.id === partidaId ? novo : p)) };
