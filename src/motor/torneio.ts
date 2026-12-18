@@ -166,14 +166,19 @@ function sucesso(estado: EstadoTorneio): Resultado {
  * Ponto único por onde passa toda operação que altera um torneio: depois do encerramento,
  * qualquer alteração é recusada antes de chegar à regra da operação. Toda operação nova
  * exportada pelo motor deve ser declarada com `alteracao(...)` (um teste confere isso).
+ * Depois da alteração, uma escolha de desempate que não corresponde mais ao empate
+ * atual é descartada: se o empate reaparecer, o organizador escolhe de novo.
  */
 function alteracao<A extends unknown[]>(
   operacao: (estado: EstadoTorneio, ...args: A) => Resultado,
 ): (estado: EstadoTorneio, ...args: A) => Resultado {
-  return (estado, ...args) =>
-    estado.fase === "encerrado"
-      ? falha("torneio-encerrado", "O torneio foi encerrado: nada mais pode ser alterado.")
-      : operacao(estado, ...args);
+  return (estado, ...args) => {
+    if (estado.fase === "encerrado") {
+      return falha("torneio-encerrado", "O torneio foi encerrado: nada mais pode ser alterado.");
+    }
+    const resultado = operacao(estado, ...args);
+    return resultado.ok ? sucesso(descartarDesempateObsoleto(resultado.estado)) : resultado;
+  };
 }
 
 // ── Torneio ──────────────────────────────────────────────────────────────
@@ -548,6 +553,12 @@ function desempateValido(estado: EstadoTorneio, empatados: readonly string[]): D
   const mesmos =
     guardado.empatados.length === empatados.length && guardado.empatados.every((id, i) => id === empatados[i]);
   return mesmos ? guardado : null;
+}
+
+/** Apaga a escolha guardada quando ela deixou de corresponder ao empate atual no 1º lugar. */
+function descartarDesempateObsoleto(estado: EstadoTorneio): EstadoTorneio {
+  if (!estado.desempate || desempateValido(estado, empatadosNoPrimeiroLugar(estado))) return estado;
+  return { ...estado, desempate: null };
 }
 
 /**
