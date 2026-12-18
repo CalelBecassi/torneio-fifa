@@ -17,6 +17,7 @@ import {
   renomearParticipante,
   tituloDoTorneio,
   type EstadoTorneio,
+  type Modalidade,
   type Participante,
   type Partida,
   type Resultado,
@@ -142,7 +143,8 @@ async function aoEntrar(evento: SubmitEvent): Promise<void> {
 async function aoCriarTorneio(evento: SubmitEvent): Promise<void> {
   evento.preventDefault();
   const dados = new FormData(evento.target as HTMLFormElement);
-  const resultado = criarTorneio(String(dados.get("nome") ?? ""));
+  const modalidade: Modalidade = dados.get("modalidade") === "turno-e-returno" ? "turno-e-returno" : "turno-unico";
+  const resultado = criarTorneio(String(dados.get("nome") ?? ""), modalidade);
   if (!resultado.ok) {
     atualizar({ erroCriacao: resultado.erro.mensagem });
     return;
@@ -245,11 +247,21 @@ function desenhar(): void {
   // Redesenhar não pode apagar o que foi digitado nem tirar o foco do campo.
   const foco = document.activeElement instanceof HTMLInputElement ? document.activeElement.name : null;
   const digitado = new Map<string, string>();
-  for (const campo of raiz.querySelectorAll<HTMLInputElement>("input[name]")) digitado.set(campo.name, campo.value);
+  const marcados = new Map<string, string>();
+  for (const campo of raiz.querySelectorAll<HTMLInputElement>("input[name]")) {
+    if (campo.type === "radio") {
+      if (campo.checked) marcados.set(campo.name, campo.value);
+    } else digitado.set(campo.name, campo.value);
+  }
 
   raiz.replaceChildren(cabecalho(), conteudo(), rodape());
 
   for (const campo of raiz.querySelectorAll<HTMLInputElement>("input[name]")) {
+    if (campo.type === "radio") {
+      const escolhido = marcados.get(campo.name);
+      if (escolhido !== undefined) campo.checked = campo.value === escolhido;
+      continue;
+    }
     const valor = digitado.get(campo.name);
     if (valor !== undefined && !camposParaLimpar.has(campo.name)) campo.value = valor;
     if (campo.name === foco) campo.focus();
@@ -646,6 +658,13 @@ function formularioDeCriacao(): HTMLElement {
       "Nome do torneio",
       el("input", { name: "nome", type: "text", placeholder: "Ex.: Torneio de Dezembro 2026", maxlength: "80" }),
     ),
+    el(
+      "fieldset",
+      { class: "modalidades" },
+      el("legend", {}, "Modalidade"),
+      opcaoDeModalidade("turno-unico", "Turno único", "Cada par se enfrenta uma vez.", true),
+      opcaoDeModalidade("turno-e-returno", "Turno e returno", "Cada par se enfrenta duas vezes.", false),
+    ),
     tela.erroCriacao && el("p", { class: "erro", role: "alert" }, tela.erroCriacao),
     el(
       "div",
@@ -655,6 +674,15 @@ function formularioDeCriacao(): HTMLElement {
   );
   form.addEventListener("submit", (e) => void aoCriarTorneio(e));
   return form;
+}
+
+function opcaoDeModalidade(valor: Modalidade, titulo: string, descricao: string, padrao: boolean): HTMLElement {
+  return el(
+    "label",
+    { class: "opcao-modalidade" },
+    el("input", { type: "radio", name: "modalidade", value: valor, checked: padrao }),
+    el("span", {}, el("strong", {}, titulo), " ", descricao),
+  );
 }
 
 function rodape(): HTMLElement {

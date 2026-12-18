@@ -108,6 +108,49 @@ body {
   padding: 12px 14px;
 }
 
+.modalidades {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+.modalidades legend {
+  padding: 0;
+  margin-bottom: 6px;
+  font-size: 0.9rem;
+  color: var(--texto-suave);
+}
+
+.formulario .opcao-modalidade {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--borda);
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.formulario .opcao-modalidade:has(input:checked) {
+  border-color: var(--destaque);
+}
+
+.opcao-modalidade strong {
+  color: var(--texto);
+}
+
+.formulario .opcao-modalidade input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--destaque);
+}
+
 .formulario input:focus {
   outline: 2px solid var(--destaque);
   outline-offset: 1px;

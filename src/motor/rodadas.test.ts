@@ -5,12 +5,14 @@ import {
   faseDoTorneio,
   iniciarTorneio,
   lerEstado,
+  modalidadeDoTorneio,
   participantes,
   removerParticipante,
   renomearParticipante,
   rodadas,
   type Aleatorio,
   type EstadoTorneio,
+  type Modalidade,
   type Resultado,
 } from "./torneio";
 
@@ -28,8 +30,8 @@ function sementeFixa(semente: number): Aleatorio {
   };
 }
 
-function torneioCom(quantidade: number): EstadoTorneio {
-  let estado = estadoDe(criarTorneio("Torneio"));
+function torneioCom(quantidade: number, modalidade?: Modalidade): EstadoTorneio {
+  let estado = estadoDe(criarTorneio("Torneio", modalidade));
   for (let i = 1; i <= quantidade; i++) estado = estadoDe(adicionarParticipante(estado, `P${i}`));
   return estado;
 }
@@ -104,6 +106,55 @@ describe.each([2, 3, 4, 5, 6, 7, 8, 9, 12])("rodadas em turno único com %i part
   });
 });
 
+describe.each([2, 3, 4, 5, 6, 7, 8])("rodadas em turno e returno com %i participantes", (quantidade) => {
+  const estado = estadoDe(iniciarTorneio(torneioCom(quantidade, "turno-e-returno"), sementeFixa(3)));
+  const ids = participantes(estado).map((p) => p.id);
+  const todasAsRodadas = rodadas(estado);
+  const rodadasPorTurno = quantidade % 2 === 0 ? quantidade - 1 : quantidade;
+  const primeiroTurno = todasAsRodadas.slice(0, rodadasPorTurno);
+  const segundoTurno = todasAsRodadas.slice(rodadasPorTurno);
+  const todas = todasAsRodadas.flatMap((r) => r.partidas);
+
+  it("cada par de participantes tem exatamente duas partidas", () => {
+    const contagem = new Map<string, number>();
+    for (const p of todas) {
+      const chave = chaveDoPar(p.primeiro, p.segundo);
+      contagem.set(chave, (contagem.get(chave) ?? 0) + 1);
+    }
+    expect(contagem.size).toBe(quantidade * (quantidade - 1) / 2);
+    expect([...contagem.values()].every((n) => n === 2)).toBe(true);
+  });
+
+  it("tem o dobro de rodadas, numeradas em sequência", () => {
+    expect(todasAsRodadas.map((r) => r.numero)).toEqual(Array.from({ length: 2 * rodadasPorTurno }, (_, i) => i + 1));
+  });
+
+  it("o segundo turno repete os confrontos do primeiro, na mesma ordem, depois dele", () => {
+    const confrontos = (lista: typeof todasAsRodadas) =>
+      lista.map((r) => ({ pares: r.partidas.map((p) => chaveDoPar(p.primeiro, p.segundo)), folga: r.folga }));
+    expect(confrontos(segundoTurno)).toEqual(confrontos(primeiroTurno));
+  });
+
+  it("em cada rodada, cada participante joga no máximo uma vez", () => {
+    for (const rodada of todasAsRodadas) {
+      const quemJoga = rodada.partidas.flatMap((p) => [p.primeiro, p.segundo]);
+      expect(new Set(quemJoga).size).toBe(quemJoga.length);
+    }
+  });
+
+  it("folga só com número ímpar, e cada participante folga exatamente uma vez por turno", () => {
+    for (const turno of [primeiroTurno, segundoTurno]) {
+      const folgas = turno.map((r) => r.folga);
+      if (quantidade % 2 === 0) expect(folgas.every((f) => f === null)).toBe(true);
+      else expect([...folgas].sort()).toEqual([...ids].sort());
+    }
+  });
+
+  it("todas as partidas têm ids diferentes", () => {
+    expect(new Set(todas.map((p) => p.id)).size).toBe(todas.length);
+  });
+});
+
 describe("sorteio dos confrontos", () => {
   function primeiraRodada(estado: EstadoTorneio): string[] {
     return rodadas(estado)[0]!.partidas.map((p) => chaveDoPar(p.primeiro, p.segundo));
@@ -153,5 +204,23 @@ describe("torneio guardado antes desta versão", () => {
     expect(faseDoTorneio(antigo)).toBe("inscricoes");
     const depois = estadoDe(iniciarTorneio(antigo, sementeFixa(1)));
     expect(rodadas(depois)).toHaveLength(1);
+  });
+
+  it("sem modalidade guardada, é lido como turno único", () => {
+    const antigo = lerEstado({
+      versao: 1,
+      nome: "Torneio Teste",
+      fase: "inscricoes",
+      participantes: [
+        { id: "p1", nome: "Renan" },
+        { id: "p2", nome: "Jão" },
+        { id: "p3", nome: "Lia" },
+      ],
+      proximoIdParticipante: 4,
+      rodadas: [],
+    });
+
+    expect(modalidadeDoTorneio(antigo)).toBe("turno-unico");
+    expect(rodadas(estadoDe(iniciarTorneio(antigo, sementeFixa(1))))).toHaveLength(3);
   });
 });
