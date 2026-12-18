@@ -7,11 +7,35 @@ export interface Participante {
   nome: string;
 }
 
+/** Gols de cada lado de uma partida. */
+export interface Placar {
+  primeiro: number;
+  segundo: number;
+}
+
 /** Um confronto entre dois participantes (ids). A ordem dos dois só serve para exibição. */
 export interface Partida {
   id: string;
   primeiro: string;
   segundo: string;
+  /** null enquanto a partida não foi jogada. */
+  placar: Placar | null;
+}
+
+/** Uma linha da classificação. */
+export interface LinhaClassificacao {
+  /** Participantes empatados ocupam a mesma posição. */
+  posicao: number;
+  participanteId: string;
+  nome: string;
+  pontos: number;
+  jogos: number;
+  vitorias: number;
+  empates: number;
+  derrotas: number;
+  golsPro: number;
+  golsContra: number;
+  saldo: number;
 }
 
 export interface Rodada {
@@ -46,7 +70,10 @@ export type CodigoDeErro =
   | "nome-duplicado"
   | "participante-inexistente"
   | "torneio-ja-comecou"
-  | "participantes-insuficientes";
+  | "participantes-insuficientes"
+  | "torneio-nao-comecou"
+  | "partida-inexistente"
+  | "placar-invalido";
 
 export interface ErroDeRegra {
   codigo: CodigoDeErro;
@@ -95,7 +122,11 @@ export function lerEstado(guardado: unknown): EstadoTorneio {
     fase: bruto.fase === "em-andamento" ? "em-andamento" : "inscricoes",
     participantes,
     proximoIdParticipante: Math.max(bruto.proximoIdParticipante ?? 1, maiorId + 1),
-    rodadas: Array.isArray(bruto.rodadas) ? bruto.rodadas : [],
+    rodadas: (Array.isArray(bruto.rodadas) ? bruto.rodadas : []).map((rodada) => ({
+      ...rodada,
+      // Partidas guardadas antes dos placares não têm o campo.
+      partidas: rodada.partidas.map((partida) => ({ ...partida, placar: partida.placar ?? null })),
+    })),
   };
 }
 
@@ -136,7 +167,7 @@ function gerarTurno(ids: readonly string[]): Rodada[] {
       }
       // Alterna quem aparece primeiro, para ninguém ficar sempre do mesmo lado.
       const [primeiro, segundo] = (r + i) % 2 === 0 ? [a, b] : [b, a];
-      partidas.push({ id: `r${r + 1}-${partidas.length + 1}`, primeiro, segundo });
+      partidas.push({ id: `r${r + 1}-${partidas.length + 1}`, primeiro, segundo, placar: null });
     }
     rodadas.push({ numero: r + 1, partidas, folga });
     // Gira todos menos o primeiro.
@@ -163,6 +194,116 @@ export function iniciarTorneio(estado: EstadoTorneio, aleatorio: Aleatorio): Res
 
 export function rodadas(estado: EstadoTorneio): readonly Rodada[] {
   return estado.rodadas;
+}
+
+// ── Placares ─────────────────────────────────────────────────────────────
+
+function golsValidos(gols: number): boolean {
+  return Number.isInteger(gols) && gols >= 0;
+}
+
+/** Aplica uma mudança a uma partida do torneio em andamento, validando que ela existe. */
+function alterarPartida(
+  estado: EstadoTorneio,
+  partidaId: string,
+  mudanca: (partida: Partida) => Partida,
+): Resultado {
+  if (estado.fase !== "em-andamento") {
+    return falha("torneio-nao-comecou", "Os placares só podem ser lançados depois que o torneio começa.");
+  }
+  const existe = estado.rodadas.some((r) => r.partidas.some((p) => p.id === partidaId));
+  if (!existe) return falha("partida-inexistente", "Essa partida não existe.");
+  return sucesso({
+    ...estado,
+    rodadas: estado.rodadas.map((rodada) => ({
+      ...rodada,
+      partidas: rodada.partidas.map((p) => (p.id === partidaId ? mudanca(p) : p)),
+    })),
+  });
+}
+
+/** Lança ou corrige o placar de uma partida, em qualquer ordem. Empates são aceitos. */
+export function lancarPlacar(
+  estado: EstadoTorneio,
+  partidaId: string,
+  golsPrimeiro: number,
+  golsSegundo: number,
+): Resultado {
+  if (!golsValidos(golsPrimeiro) || !golsValidos(golsSegundo)) {
+    return falha("placar-invalido", "Os gols precisam ser números inteiros, de 0 para cima.");
+  }
+  return alterarPartida(estado, partidaId, (p) => ({
+    ...p,
+    placar: { primeiro: golsPrimeiro, segundo: golsSegundo },
+  }));
+}
+
+/** Apaga o placar, devolvendo a partida ao estado de não jogada. */
+export function apagarPlacar(estado: EstadoTorneio, partidaId: string): Resultado {
+  return alterarPartida(estado, partidaId, (p) => ({ ...p, placar: null }));
+}
+
+// ── Classificação ────────────────────────────────────────────────────────
+
+const PONTOS_VITORIA = 3;
+const PONTOS_EMPATE = 1;
+
+/**
+ * A classificação atual, com todos os participantes desde o início.
+ * Ordenada por pontos; com pontos iguais, ficam na mesma posição, na ordem de cadastro.
+ */
+export function classificacao(estado: EstadoTorneio): LinhaClassificacao[] {
+  const linhas = new Map<string, LinhaClassificacao>(
+    estado.participantes.map((p) => [
+      p.id,
+      {
+        posicao: 0,
+        participanteId: p.id,
+        nome: p.nome,
+        pontos: 0,
+        jogos: 0,
+        vitorias: 0,
+        empates: 0,
+        derrotas: 0,
+        golsPro: 0,
+        golsContra: 0,
+        saldo: 0,
+      },
+    ]),
+  );
+
+  const registrar = (id: string, marcados: number, sofridos: number) => {
+    const linha = linhas.get(id);
+    if (!linha) return;
+    linha.jogos += 1;
+    linha.golsPro += marcados;
+    linha.golsContra += sofridos;
+    linha.saldo = linha.golsPro - linha.golsContra;
+    if (marcados > sofridos) {
+      linha.vitorias += 1;
+      linha.pontos += PONTOS_VITORIA;
+    } else if (marcados === sofridos) {
+      linha.empates += 1;
+      linha.pontos += PONTOS_EMPATE;
+    } else {
+      linha.derrotas += 1;
+    }
+  };
+
+  for (const rodada of estado.rodadas) {
+    for (const partida of rodada.partidas) {
+      if (!partida.placar) continue;
+      registrar(partida.primeiro, partida.placar.primeiro, partida.placar.segundo);
+      registrar(partida.segundo, partida.placar.segundo, partida.placar.primeiro);
+    }
+  }
+
+  // sort é estável: com pontos iguais, mantém a ordem de cadastro.
+  const ordenadas = [...linhas.values()].sort((a, b) => b.pontos - a.pontos);
+  for (const linha of ordenadas) {
+    linha.posicao = 1 + ordenadas.filter((outra) => outra.pontos > linha.pontos).length;
+  }
+  return ordenadas;
 }
 
 /** O nome atual de um participante, a partir do id usado nas partidas. */

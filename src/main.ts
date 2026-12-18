@@ -4,7 +4,10 @@ import "./estilo.css";
 import type { Session } from "@supabase/supabase-js";
 import {
   adicionarParticipante,
+  apagarPlacar,
+  classificacao,
   criarTorneio,
+  lancarPlacar,
   faseDoTorneio,
   iniciarTorneio,
   nomeDoParticipante,
@@ -15,6 +18,7 @@ import {
   tituloDoTorneio,
   type EstadoTorneio,
   type Participante,
+  type Partida,
   type Resultado,
 } from "./motor/torneio";
 import {
@@ -45,6 +49,9 @@ interface Tela {
   /** Participante cujo nome está sendo editado. */
   editandoId: string | null;
   erroParticipante: string | null;
+  /** Partida cujo placar está aberto para lançar ou corrigir. */
+  editandoPartidaId: string | null;
+  erroPlacar: string | null;
 }
 
 const tela: Tela = {
@@ -59,12 +66,16 @@ const tela: Tela = {
   erroCriacao: null,
   editandoId: null,
   erroParticipante: null,
+  editandoPartidaId: null,
+  erroPlacar: null,
 };
 
 /** Campos que devem voltar vazios no próximo desenho (ex.: depois de adicionar). */
 const camposParaLimpar = new Set<string>();
 /** Foca o campo de nome no desenho seguinte à abertura da edição. */
 let focarRenomear = false;
+/** Foca o primeiro campo de gols no desenho seguinte à abertura de uma partida. */
+let focarGols = false;
 
 function abrirEdicao(id: string): void {
   camposParaLimpar.add("renomear"); // o campo começa com o nome atual, não com o digitado antes
@@ -150,23 +161,53 @@ async function alterarTorneio(
   operacao: (estado: EstadoTorneio) => Resultado,
   depois: Partial<Tela> = {},
   campoParaLimpar?: string,
+  /** Onde a mensagem de erro aparece: na seção de participantes ou na partida aberta. */
+  campoDoErro: "erroParticipante" | "erroPlacar" = "erroParticipante",
 ): Promise<boolean> {
   if (!tela.torneio || tela.enviando) return false;
   const resultado = operacao(tela.torneio.estado);
   if (!resultado.ok) {
-    atualizar({ erroParticipante: resultado.erro.mensagem });
+    atualizar({ [campoDoErro]: resultado.erro.mensagem });
     return false;
   }
-  atualizar({ enviando: true, erroParticipante: null });
+  atualizar({ enviando: true, [campoDoErro]: null });
   try {
     await salvarTorneio(tela.torneio.id, resultado.estado);
     if (campoParaLimpar) camposParaLimpar.add(campoParaLimpar);
     atualizar({ enviando: false, torneio: { ...tela.torneio, estado: resultado.estado }, ...depois });
     return true;
   } catch {
-    atualizar({ enviando: false, erroParticipante: "Não foi possível salvar. Tente de novo." });
+    atualizar({ enviando: false, [campoDoErro]: "Não foi possível salvar. Tente de novo." });
     return false;
   }
+}
+
+/** Converte o que foi digitado em gols; vazio vira NaN, que o motor recusa. */
+function lerGols(valor: FormDataEntryValue | null): number {
+  const texto = String(valor ?? "").trim();
+  return texto === "" ? Number.NaN : Number(texto);
+}
+
+function abrirPlacar(partidaId: string): void {
+  camposParaLimpar.add("gols-primeiro").add("gols-segundo"); // começa com o placar atual
+  focarGols = true;
+  atualizar({ editandoPartidaId: partidaId, erroPlacar: null });
+}
+
+async function aoSalvarPlacar(evento: SubmitEvent, partidaId: string): Promise<void> {
+  evento.preventDefault();
+  const dados = new FormData(evento.target as HTMLFormElement);
+  const [primeiro, segundo] = [lerGols(dados.get("gols-primeiro")), lerGols(dados.get("gols-segundo"))];
+  await alterarTorneio(
+    (estado) => lancarPlacar(estado, partidaId, primeiro, segundo),
+    { editandoPartidaId: null },
+    undefined,
+    "erroPlacar",
+  );
+}
+
+async function aoApagarPlacar(partidaId: string): Promise<void> {
+  await alterarTorneio((estado) => apagarPlacar(estado, partidaId), { editandoPartidaId: null }, undefined, "erroPlacar");
 }
 
 async function aoAdicionarParticipante(evento: SubmitEvent): Promise<void> {
@@ -217,6 +258,10 @@ function desenhar(): void {
   if (focarRenomear) {
     focarRenomear = false;
     raiz.querySelector<HTMLInputElement>('input[name="renomear"]')?.select();
+  }
+  if (focarGols) {
+    focarGols = false;
+    raiz.querySelector<HTMLInputElement>('input[name="gols-primeiro"]')?.select();
   }
 }
 
@@ -271,45 +316,185 @@ function conteudo(): HTMLElement {
     main.append(tela.sessao ? formularioDeCriacao() : vazio("O organizador ainda não criou o torneio."));
   } else {
     const estado = tela.torneio.estado;
-    if (faseDoTorneio(estado) === "em-andamento") main.append(secaoRodadas(estado));
-    main.append(secaoParticipantes(estado));
+    if (faseDoTorneio(estado) === "em-andamento") {
+      // A classificação já lista todos os participantes; a lista separada só serve nas inscrições.
+      main.append(secaoClassificacao(estado), secaoRodadas(estado));
+    } else {
+      main.append(secaoParticipantes(estado));
+    }
   }
   return main;
 }
 
+function secaoClassificacao(estado: EstadoTorneio): HTMLElement {
+  // [cabeçalho, título por extenso, coluna oculta no celular?]
+  const colunas: [string, string, boolean][] = [
+    ["Pos", "Posição", false],
+    ["Participante", "Participante", false],
+    ["P", "Pontos", false],
+    ["J", "Jogos", false],
+    ["V", "Vitórias", false],
+    ["E", "Empates", false],
+    ["D", "Derrotas", false],
+    ["GP", "Gols pró", true],
+    ["GC", "Gols contra", true],
+    ["SG", "Saldo de gols", false],
+  ];
+  const celula = (valor: string | number, opcional = false, extra = "") =>
+    el("td", { class: [opcional ? "col-opcional" : "", extra].join(" ").trim() || false }, String(valor));
+
+  return el(
+    "section",
+    { class: "cartao classificacao" },
+    el("h2", { class: "titulo-secao" }, "Classificação"),
+    el(
+      "div",
+      { class: "tabela-rolagem" },
+      el(
+        "table",
+        { class: "tabela" },
+        el(
+          "thead",
+          {},
+          el(
+            "tr",
+            {},
+            ...colunas.map(([curto, longo, opcional]) =>
+              el("th", { scope: "col", title: longo, class: opcional ? "col-opcional" : false }, curto),
+            ),
+          ),
+        ),
+        el(
+          "tbody",
+          {},
+          ...classificacao(estado).map((linha) =>
+            el(
+              "tr",
+              {},
+              celula(`${linha.posicao}º`, false, "pos"),
+              el("th", { scope: "row", class: "nome-classificacao" }, linha.nome),
+              celula(linha.pontos, false, "pontos"),
+              celula(linha.jogos),
+              celula(linha.vitorias),
+              celula(linha.empates),
+              celula(linha.derrotas),
+              celula(linha.golsPro, true),
+              celula(linha.golsContra, true),
+              celula(linha.saldo > 0 ? `+${linha.saldo}` : linha.saldo),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
 function secaoRodadas(estado: EstadoTorneio): HTMLElement {
-  const nome = (id: string) => nomeDoParticipante(estado, id);
+  const todas = rodadas(estado).flatMap((r) => r.partidas);
+  const jogadas = todas.filter((p) => p.placar).length;
   return el(
     "section",
     { class: "rodadas" },
-    el("h2", { class: "titulo-secao" }, "Rodadas"),
+    el(
+      "h2",
+      { class: "titulo-secao" },
+      "Rodadas",
+      el("span", { class: "contagem", title: "Partidas com placar" }, `${jogadas}/${todas.length}`),
+    ),
     el(
       "p",
       { class: "suave" },
-      "As partidas podem ser jogadas em qualquer ordem; as rodadas são só uma sugestão.",
+      tela.sessao
+        ? "Toque numa partida para lançar ou corrigir o placar. Elas podem ser jogadas em qualquer ordem."
+        : "As partidas podem ser jogadas em qualquer ordem; as rodadas são só uma sugestão.",
     ),
     ...rodadas(estado).map((rodada) =>
       el(
         "article",
         { class: "cartao rodada" },
         el("h3", {}, `Rodada ${rodada.numero}`),
-        el(
-          "ul",
-          { class: "partidas" },
-          ...rodada.partidas.map((partida) =>
-            el(
-              "li",
-              { class: "partida" },
-              el("span", { class: "lado lado-primeiro" }, nome(partida.primeiro)),
-              el("span", { class: "versus", "aria-label": "contra" }, "×"),
-              el("span", { class: "lado lado-segundo" }, nome(partida.segundo)),
-            ),
-          ),
-        ),
-        rodada.folga && el("p", { class: "folga" }, "Folga: ", el("strong", {}, nome(rodada.folga))),
+        el("ul", { class: "partidas" }, ...rodada.partidas.map((partida) => linhaPartida(estado, partida))),
+        rodada.folga &&
+          el("p", { class: "folga" }, "Folga: ", el("strong", {}, nomeDoParticipante(estado, rodada.folga))),
       ),
     ),
   );
+}
+
+function linhaPartida(estado: EstadoTorneio, partida: Partida): HTMLElement {
+  const nomePrimeiro = nomeDoParticipante(estado, partida.primeiro);
+  const nomeSegundo = nomeDoParticipante(estado, partida.segundo);
+  const organizador = tela.sessao !== null;
+
+  if (organizador && tela.editandoPartidaId === partida.id) {
+    const gols = (nome: string, rotulo: string, valor: number | undefined) =>
+      el("input", {
+        name: nome,
+        type: "number",
+        inputmode: "numeric",
+        min: "0",
+        step: "1",
+        value: valor === undefined ? "" : String(valor),
+        "aria-label": rotulo,
+        class: "campo-gols",
+      });
+    const form = el(
+      "form",
+      { class: "editor-placar", novalidate: true },
+      el(
+        "div",
+        { class: "partida" },
+        el("span", { class: "lado lado-primeiro" }, nomePrimeiro),
+        el(
+          "span",
+          { class: "placar-campos" },
+          gols("gols-primeiro", `Gols de ${nomePrimeiro}`, partida.placar?.primeiro),
+          el("span", { class: "versus" }, "×"),
+          gols("gols-segundo", `Gols de ${nomeSegundo}`, partida.placar?.segundo),
+        ),
+        el("span", { class: "lado lado-segundo" }, nomeSegundo),
+      ),
+      tela.erroPlacar && el("p", { class: "erro", role: "alert" }, tela.erroPlacar),
+      el(
+        "div",
+        { class: "acoes" },
+        el("button", { class: "botao", type: "submit", disabled: tela.enviando }, "Salvar placar"),
+        partida.placar && botaoTexto("Apagar placar", () => void aoApagarPlacar(partida.id)),
+        botaoTexto("Cancelar", () => atualizar({ editandoPartidaId: null, erroPlacar: null })),
+      ),
+    );
+    form.addEventListener("submit", (e) => void aoSalvarPlacar(e, partida.id));
+    return el("li", { class: "partida-editando" }, form);
+  }
+
+  const placar = partida.placar
+    ? el(
+        "span",
+        { class: "placar", "aria-label": `${partida.placar.primeiro} a ${partida.placar.segundo}` },
+        `${partida.placar.primeiro} × ${partida.placar.segundo}`,
+      )
+    : el("span", { class: "placar placar-pendente" }, "a jogar");
+
+  const conteudo = [
+    el("span", { class: "lado lado-primeiro" }, nomePrimeiro),
+    placar,
+    el("span", { class: "lado lado-segundo" }, nomeSegundo),
+  ];
+  const classe = `partida${partida.placar ? "" : " pendente"}`;
+
+  if (!organizador) return el("li", { class: classe }, ...conteudo);
+
+  const botao = el(
+    "button",
+    {
+      class: `${classe} partida-botao`,
+      type: "button",
+      "aria-label": `${partida.placar ? "Corrigir" : "Lançar"} placar de ${nomePrimeiro} contra ${nomeSegundo}`,
+    },
+    ...conteudo,
+  );
+  botao.addEventListener("click", () => abrirPlacar(partida.id));
+  return el("li", {}, botao);
 }
 
 function secaoParticipantes(estado: EstadoTorneio): HTMLElement {

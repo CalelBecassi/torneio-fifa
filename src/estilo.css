@@ -380,3 +380,187 @@ body {
 .folga strong {
   color: var(--texto);
 }
+
+/* ── Placares ─────────────────────────────────────────────────────────── */
+
+.placar {
+  min-width: 64px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: var(--fundo);
+  border: 1px solid var(--borda);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.placar-pendente {
+  font-weight: 600;
+  font-size: 0.8rem;
+  color: var(--destaque);
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--destaque) 45%, transparent);
+}
+
+.partida.pendente .lado {
+  color: var(--texto);
+}
+
+.partida:not(.pendente) .lado {
+  color: var(--texto-suave);
+}
+
+.partidas > li {
+  border-top: 1px solid var(--borda);
+}
+
+.partidas > li:first-child {
+  border-top: none;
+}
+
+.partidas .partida {
+  border-top: none;
+}
+
+.partida-botao {
+  width: 100%;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  border-radius: 8px;
+  padding: 0 6px;
+  cursor: pointer;
+}
+
+.partida-botao:hover,
+.partida-botao:focus-visible {
+  background: color-mix(in srgb, var(--destaque) 8%, transparent);
+}
+
+.partida-botao:focus-visible {
+  outline: 2px solid var(--destaque);
+}
+
+.partida-editando {
+  padding: 10px 0;
+}
+
+.editor-placar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.editor-placar .lado {
+  color: var(--texto);
+}
+
+.placar-campos {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.campo-gols {
+  width: 56px;
+  font: inherit;
+  font-size: 1.15rem;
+  font-weight: 800;
+  text-align: center;
+  color: var(--texto);
+  background: var(--fundo);
+  border: 1px solid var(--borda);
+  border-radius: 10px;
+  padding: 10px 4px;
+  -moz-appearance: textfield;
+}
+
+.campo-gols::-webkit-outer-spin-button,
+.campo-gols::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.campo-gols:focus {
+  outline: 2px solid var(--destaque);
+  outline-offset: 1px;
+}
+
+.editor-placar .acoes {
+  justify-content: center;
+  flex-wrap: wrap;
+}
+
+/* ── Classificação ────────────────────────────────────────────────────── */
+
+.classificacao {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-inline: 12px;
+}
+
+.classificacao .titulo-secao {
+  padding-inline: 8px;
+}
+
+.tabela-rolagem {
+  overflow-x: auto;
+}
+
+.tabela {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.95rem;
+}
+
+.tabela th,
+.tabela td {
+  padding: 10px 6px;
+  text-align: center;
+  border-top: 1px solid var(--borda);
+}
+
+.tabela thead th {
+  border-top: none;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--texto-suave);
+  cursor: help;
+}
+
+.tabela thead th:nth-child(2),
+.tabela .nome-classificacao {
+  text-align: left;
+}
+
+.tabela .nome-classificacao {
+  font-weight: 600;
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.tabela .pos {
+  color: var(--texto-suave);
+  font-size: 0.85rem;
+}
+
+.tabela .pontos {
+  font-weight: 800;
+  color: var(--destaque);
+}
+
+@media (max-width: 480px) {
+  .col-opcional {
+    display: none;
+  }
+
+  .tabela th,
+  .tabela td {
+    padding-inline: 4px;
+  }
+}
