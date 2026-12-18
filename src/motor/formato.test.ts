@@ -105,3 +105,41 @@ describe("leitura de estado antigo", () => {
     expect(formatoDoTorneio(lerEstado(JSON.parse(JSON.stringify(estado))))).toBe("mata-mata");
   });
 });
+
+describe("escolhas inválidas", () => {
+  it("criar com um formato desconhecido é recusado", () => {
+    expect(criarTorneio("Copa", { formato: "zzz" as never })).toMatchObject({
+      ok: false,
+      erro: { codigo: "formato-invalido" },
+    });
+  });
+});
+
+describe("escolhas inválidas ao alterar", () => {
+  it("alterar para um formato desconhecido é recusado", () => {
+    const estado = estadoDe(criarTorneio("Copa", { formato: "mata-mata" }));
+    expect(alterarEscolhas(estado, { formato: "zzz" as never })).toMatchObject({
+      ok: false,
+      erro: { codigo: "formato-invalido" },
+    });
+  });
+});
+
+describe("modalidade inválida", () => {
+  it("criar com uma modalidade desconhecida é recusado", () => {
+    expect(criarTorneio("Copa", { modalidade: "ida-e-volta" as never })).toMatchObject({
+      ok: false,
+      erro: { codigo: "modalidade-invalida" },
+    });
+  });
+});
+
+describe("modalidade inválida ao alterar", () => {
+  it("alterar para uma modalidade desconhecida é recusado", () => {
+    const estado = estadoDe(criarTorneio("Copa"));
+    expect(alterarEscolhas(estado, { modalidade: "ida-e-volta" as never })).toMatchObject({
+      ok: false,
+      erro: { codigo: "modalidade-invalida" },
+    });
+  });
+});

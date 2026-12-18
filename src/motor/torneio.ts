@@ -218,6 +218,8 @@ export type CodigoDeErro =
   | "partida-indefinida"
   | "partida-seguinte-jogada"
   | "numero-de-grupos-invalido"
+  | "formato-invalido"
+  | "modalidade-invalida"
   | "fase-de-grupos-com-pendencias"
   | "fase-de-grupos-encerrada"
   | "torneio-nao-comecou"
@@ -280,6 +282,24 @@ const NUMERO_DE_GRUPOS_INVALIDO: ErroDeRegra = {
   mensagem: "Escolha 2, 4 ou 8 grupos.",
 };
 
+const FORMATO_INVALIDO: ErroDeRegra = {
+  codigo: "formato-invalido",
+  mensagem: "Escolha um formato: pontos corridos, mata-mata ou grupos e mata-mata.",
+};
+
+function formatoValido(formato: unknown): formato is Formato {
+  return formato === "pontos-corridos" || formato === "mata-mata" || formato === "grupos-e-mata-mata";
+}
+
+const MODALIDADE_INVALIDA: ErroDeRegra = {
+  codigo: "modalidade-invalida",
+  mensagem: "Escolha uma modalidade: turno único ou turno e returno.",
+};
+
+function modalidadeValida(modalidade: unknown): modalidade is Modalidade {
+  return modalidade === "turno-unico" || modalidade === "turno-e-returno";
+}
+
 /**
  * Cria um torneio novo. O nome é obrigatório e espaços nas pontas são removidos.
  * Sem escolhas, é de pontos corridos em turno único.
@@ -287,7 +307,12 @@ const NUMERO_DE_GRUPOS_INVALIDO: ErroDeRegra = {
 export function criarTorneio(nome: string, escolhas: Partial<EscolhasDoTorneio> = {}): Resultado {
   const nomeLimpo = nome.trim();
   if (nomeLimpo === "") return falha("nome-obrigatorio", "Dê um nome ao torneio.");
-  const { formato, modalidade, numeroDeGrupos } = { ...ESCOLHAS_PADRAO, ...escolhas };
+  // Uma escolha ausente (ou undefined) fica com o padrão.
+  const formato = escolhas.formato ?? ESCOLHAS_PADRAO.formato;
+  const modalidade = escolhas.modalidade ?? ESCOLHAS_PADRAO.modalidade;
+  const numeroDeGrupos = escolhas.numeroDeGrupos ?? ESCOLHAS_PADRAO.numeroDeGrupos;
+  if (!formatoValido(formato)) return { ok: false, erro: FORMATO_INVALIDO };
+  if (!modalidadeValida(modalidade)) return { ok: false, erro: MODALIDADE_INVALIDA };
   if (!numeroDeGruposValido(numeroDeGrupos)) return { ok: false, erro: NUMERO_DE_GRUPOS_INVALIDO };
   return sucesso({
     versao: 2,
@@ -334,12 +359,16 @@ export const alterarEscolhas = alteracao(function alterarEscolhas(
   if (estado.status !== "inscricoes") {
     return falha("torneio-ja-comecou", "O torneio já começou: o formato e a modalidade não podem mais mudar.");
   }
+  const formato = escolhas.formato ?? estado.formato;
+  if (!formatoValido(formato)) return { ok: false, erro: FORMATO_INVALIDO };
+  const modalidade = escolhas.modalidade ?? estado.modalidade;
+  if (!modalidadeValida(modalidade)) return { ok: false, erro: MODALIDADE_INVALIDA };
   const numeroDeGrupos = escolhas.numeroDeGrupos ?? estado.numeroDeGrupos;
   if (!numeroDeGruposValido(numeroDeGrupos)) return { ok: false, erro: NUMERO_DE_GRUPOS_INVALIDO };
   return sucesso({
     ...estado,
-    formato: escolhas.formato ?? estado.formato,
-    modalidade: escolhas.modalidade ?? estado.modalidade,
+    formato,
+    modalidade,
     numeroDeGrupos,
   });
 });
