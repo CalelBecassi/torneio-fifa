@@ -607,3 +607,26 @@ body {
     padding-inline: 4px;
   }
 }
+
+/* ── Desempate do 1º lugar ────────────────────────────────────────────── */
+
+.desempate {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-color: var(--destaque);
+}
+
+.desempate p {
+  margin: 0;
+}
+
+.partida.penaltis {
+  border-top: none;
+  font-size: 0.85rem;
+}
+
+.resultado-desempate {
+  font-weight: 700;
+  color: var(--destaque);
+}

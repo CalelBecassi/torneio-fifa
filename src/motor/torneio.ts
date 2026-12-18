@@ -63,7 +63,56 @@ export interface EstadoTorneio {
   proximoIdParticipante: number;
   /** Geradas (com o sorteio já aplicado) ao iniciar; nunca recalculadas. */
   rodadas: Rodada[];
+  /** A escolha do organizador para o empate no 1º lugar; null enquanto não escolheu. */
+  desempate: DesempatePrimeiroLugar | null;
 }
+
+/**
+ * Partida jogada só para decidir o 1º lugar, guardada fora das rodadas: não conta
+ * pontos nem estatísticas. Se o placar empatar, os pênaltis decidem.
+ */
+export interface PartidaDeDesempate {
+  id: string;
+  primeiro: string;
+  segundo: string;
+  placar: Placar | null;
+  /** Só existe quando o placar empatou; nunca empatado. */
+  penaltis: Placar | null;
+}
+
+/** Como o organizador decidiu resolver o empate no 1º lugar. */
+export type EscolhaDeDesempate = "partida-de-desempate" | "posicao-dividida";
+
+/**
+ * O que foi decidido para o empate no 1º lugar. Guarda os empatados no momento da
+ * escolha: se um placar corrigido desfizer esse empate, a escolha deixa de valer.
+ */
+export interface DesempatePrimeiroLugar {
+  escolha: EscolhaDeDesempate;
+  /** Ids dos empatados, na ordem da classificação. */
+  empatados: string[];
+  /** As partidas de desempate, na ordem em que devem ser jogadas. Vazia com posição dividida. */
+  partidas: PartidaDeDesempate[];
+}
+
+/** A situação do 1º lugar, derivada do estado. */
+export type SituacaoDoDesempate =
+  /** Não há empate em tudo no 1º lugar, ou ainda falta placar em alguma partida do torneio. */
+  | { tipo: "sem-empate" }
+  /** Empate em tudo no 1º lugar: o organizador precisa escolher como resolver. */
+  | { tipo: "aguardando-escolha"; empatados: string[] }
+  /** Partida de desempate escolhida com 3 ou mais empatados: falta o sorteio do mata-mata. */
+  | { tipo: "aguardando-sorteio"; empatados: string[] }
+  /** Partidas de desempate em andamento: falta placar em alguma. */
+  | { tipo: "em-disputa"; empatados: string[]; partidas: PartidaDeDesempate[] }
+  /** Resolvido: um campeão (partida de desempate) ou vários (posição dividida). */
+  | {
+      tipo: "resolvido";
+      escolha: EscolhaDeDesempate;
+      empatados: string[];
+      campeoes: string[];
+      partidas: PartidaDeDesempate[];
+    };
 
 /** Fonte de aleatoriedade: devolve um número em [0, 1), como Math.random. */
 export type Aleatorio = () => number;
@@ -77,7 +126,10 @@ export type CodigoDeErro =
   | "participantes-insuficientes"
   | "torneio-nao-comecou"
   | "partida-inexistente"
-  | "placar-invalido";
+  | "placar-invalido"
+  | "sem-desempate-pendente"
+  | "penaltis-obrigatorios"
+  | "penaltis-empatados";
 
 export interface ErroDeRegra {
   codigo: CodigoDeErro;
@@ -110,6 +162,7 @@ export function criarTorneio(nome: string, modalidade: Modalidade = "turno-unico
     participantes: [],
     proximoIdParticipante: 1,
     rodadas: [],
+    desempate: null,
   });
 }
 
@@ -134,6 +187,8 @@ export function lerEstado(guardado: unknown): EstadoTorneio {
       // Partidas guardadas antes dos placares não têm o campo.
       partidas: rodada.partidas.map((partida) => ({ ...partida, placar: partida.placar ?? null })),
     })),
+    // Torneios guardados antes do desempate do 1º lugar não têm o campo.
+    desempate: bruto.desempate ?? null,
   };
 }
 
@@ -295,6 +350,20 @@ function compararPorCriterios(a: Estatisticas, b: Estatisticas): number {
  * Quem continua empatado em tudo fica na mesma posição (posição dividida), na ordem de cadastro.
  */
 export function classificacao(estado: EstadoTorneio): LinhaClassificacao[] {
+  const linhas = classificacaoPorCriterios(estado);
+  const situacao = situacaoDoDesempate(estado);
+  if (situacao.tipo !== "resolvido" || situacao.escolha !== "partida-de-desempate") return linhas;
+  // A partida de desempate só define o 1º lugar: o campeão vai à frente e os demais empatados ficam em 2º.
+  const campeao = situacao.campeoes[0];
+  const empatados = new Set(situacao.empatados);
+  for (const linha of linhas) {
+    if (empatados.has(linha.participanteId)) linha.posicao = linha.participanteId === campeao ? 1 : 2;
+  }
+  return [...linhas].sort((a, b) => a.posicao - b.posicao);
+}
+
+/** A classificação só pelos critérios, sem considerar o desempate do 1º lugar. */
+function classificacaoPorCriterios(estado: EstadoTorneio): LinhaClassificacao[] {
   const partidas = estado.rodadas.flatMap((r) => r.partidas);
   const linhas = estatisticas(estado.participantes, partidas);
 
@@ -321,6 +390,117 @@ export function classificacao(estado: EstadoTorneio): LinhaClassificacao[] {
     inicio = fim;
   }
   return resultado;
+}
+
+// ── Desempate do 1º lugar ────────────────────────────────────────────────
+
+function todasComPlacar(estado: EstadoTorneio): boolean {
+  const partidas = estado.rodadas.flatMap((r) => r.partidas);
+  return partidas.length > 0 && partidas.every((p) => p.placar !== null);
+}
+
+/** Ids empatados em todos os critérios no 1º lugar, ou [] se não há empate (ou falta placar). */
+function empatadosNoPrimeiroLugar(estado: EstadoTorneio): string[] {
+  if (estado.fase === "inscricoes" || !todasComPlacar(estado)) return [];
+  const primeiros = classificacaoPorCriterios(estado).filter((l) => l.posicao === 1);
+  return primeiros.length >= 2 ? primeiros.map((l) => l.participanteId) : [];
+}
+
+/**
+ * A situação do desempate do 1º lugar. Só há desempate quando todas as partidas do
+ * torneio têm placar e dois ou mais continuam empatados em todos os critérios.
+ */
+export function situacaoDoDesempate(estado: EstadoTorneio): SituacaoDoDesempate {
+  const empatados = empatadosNoPrimeiroLugar(estado);
+  if (empatados.length === 0) return { tipo: "sem-empate" };
+  const desempate = desempateValido(estado, empatados);
+  if (!desempate) return { tipo: "aguardando-escolha", empatados };
+  if (desempate.escolha === "posicao-dividida") {
+    return { tipo: "resolvido", escolha: "posicao-dividida", empatados, campeoes: empatados, partidas: [] };
+  }
+  const { partidas } = desempate;
+  if (partidas.length === 0) return { tipo: "aguardando-sorteio", empatados };
+  const vencedores = partidas.map(vencedorDoDesempate);
+  if (vencedores.some((v) => v === null)) return { tipo: "em-disputa", empatados, partidas };
+  // A última partida é a que decide o título (a final, num mata-mata).
+  const campeao = vencedores[vencedores.length - 1]!;
+  return { tipo: "resolvido", escolha: "partida-de-desempate", empatados, campeoes: [campeao], partidas };
+}
+
+/** O vencedor de uma partida de desempate, no placar ou nos pênaltis; null se ainda não foi jogada. */
+function vencedorDoDesempate(partida: PartidaDeDesempate): string | null {
+  const decisivo = partida.placar && partida.placar.primeiro === partida.placar.segundo ? partida.penaltis : partida.placar;
+  if (!decisivo || decisivo.primeiro === decisivo.segundo) return null;
+  return decisivo.primeiro > decisivo.segundo ? partida.primeiro : partida.segundo;
+}
+
+/** A escolha guardada, se ainda corresponde aos empatados de agora (um placar corrigido pode desfazê-la). */
+function desempateValido(estado: EstadoTorneio, empatados: readonly string[]): DesempatePrimeiroLugar | null {
+  const guardado = estado.desempate;
+  if (!guardado) return null;
+  const mesmos =
+    guardado.empatados.length === empatados.length && guardado.empatados.every((id, i) => id === empatados[i]);
+  return mesmos ? guardado : null;
+}
+
+/**
+ * O organizador escolhe como resolver o empate no 1º lugar: partida de desempate ou
+ * posição dividida. Só vale enquanto a escolha está pendente.
+ */
+export function escolherDesempate(estado: EstadoTorneio, escolha: EscolhaDeDesempate): Resultado {
+  const situacao = situacaoDoDesempate(estado);
+  if (situacao.tipo !== "aguardando-escolha") {
+    return falha("sem-desempate-pendente", "Não há empate no 1º lugar esperando uma escolha.");
+  }
+  const { empatados } = situacao;
+  // Com dois empatados, a partida é entre eles. Com três ou mais, o sorteio de desempate monta o mata-mata.
+  const partidas: PartidaDeDesempate[] =
+    escolha === "partida-de-desempate" && empatados.length === 2
+      ? [{ id: "d1", primeiro: empatados[0]!, segundo: empatados[1]!, placar: null, penaltis: null }]
+      : [];
+  return sucesso({ ...estado, desempate: { escolha, empatados, partidas } });
+}
+
+/**
+ * Lança ou corrige o placar de uma partida de desempate. Se o placar empatar, os
+ * pênaltis são obrigatórios e não podem empatar; se não empatar, são ignorados.
+ */
+export function lancarPlacarDoDesempate(
+  estado: EstadoTorneio,
+  partidaId: string,
+  golsPrimeiro: number,
+  golsSegundo: number,
+  penaltis: Placar | null = null,
+): Resultado {
+  if (!golsValidos(golsPrimeiro) || !golsValidos(golsSegundo)) {
+    return falha("placar-invalido", "Os gols precisam ser números inteiros, de 0 para cima.");
+  }
+  const empatou = golsPrimeiro === golsSegundo;
+  if (empatou) {
+    if (!penaltis) return falha("penaltis-obrigatorios", "Empate na partida de desempate: lance o placar dos pênaltis.");
+    if (!golsValidos(penaltis.primeiro) || !golsValidos(penaltis.segundo)) {
+      return falha("placar-invalido", "Os pênaltis precisam ser números inteiros, de 0 para cima.");
+    }
+    if (penaltis.primeiro === penaltis.segundo) {
+      return falha("penaltis-empatados", "Os pênaltis não podem terminar empatados: alguém precisa vencer.");
+    }
+  }
+  const situacao = situacaoDoDesempate(estado);
+  const desempate = estado.desempate;
+  const emAndamento = situacao.tipo === "em-disputa" || situacao.tipo === "resolvido";
+  if (!desempate || !emAndamento || !desempate.partidas.some((p) => p.id === partidaId)) {
+    return falha("partida-inexistente", "Essa partida de desempate não existe.");
+  }
+  const placar = { primeiro: golsPrimeiro, segundo: golsSegundo };
+  return sucesso({
+    ...estado,
+    desempate: {
+      ...desempate,
+      partidas: desempate.partidas.map((p) =>
+        p.id === partidaId ? { ...p, placar, penaltis: empatou ? { ...penaltis! } : null } : p,
+      ),
+    },
+  });
 }
 
 /** Estatísticas de cada participante, contando só as partidas dadas que já têm placar. */

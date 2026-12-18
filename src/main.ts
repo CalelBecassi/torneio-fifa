@@ -7,19 +7,24 @@ import {
   apagarPlacar,
   classificacao,
   criarTorneio,
+  escolherDesempate,
   lancarPlacar,
+  lancarPlacarDoDesempate,
   faseDoTorneio,
   iniciarTorneio,
   nomeDoParticipante,
   participantes,
   rodadas,
+  situacaoDoDesempate,
   removerParticipante,
   renomearParticipante,
   tituloDoTorneio,
+  type EscolhaDeDesempate,
   type EstadoTorneio,
   type Modalidade,
   type Participante,
   type Partida,
+  type PartidaDeDesempate,
   type Resultado,
 } from "./motor/torneio";
 import {
@@ -53,6 +58,9 @@ interface Tela {
   /** Partida cujo placar está aberto para lançar ou corrigir. */
   editandoPartidaId: string | null;
   erroPlacar: string | null;
+  /** Partida de desempate cujo placar está aberto. */
+  editandoDesempateId: string | null;
+  erroDesempate: string | null;
 }
 
 const tela: Tela = {
@@ -69,6 +77,8 @@ const tela: Tela = {
   erroParticipante: null,
   editandoPartidaId: null,
   erroPlacar: null,
+  editandoDesempateId: null,
+  erroDesempate: null,
 };
 
 /** Campos que devem voltar vazios no próximo desenho (ex.: depois de adicionar). */
@@ -164,7 +174,7 @@ async function alterarTorneio(
   depois: Partial<Tela> = {},
   campoParaLimpar?: string,
   /** Onde a mensagem de erro aparece: na seção de participantes ou na partida aberta. */
-  campoDoErro: "erroParticipante" | "erroPlacar" = "erroParticipante",
+  campoDoErro: "erroParticipante" | "erroPlacar" | "erroDesempate" = "erroParticipante",
 ): Promise<boolean> {
   if (!tela.torneio || tela.enviando) return false;
   const resultado = operacao(tela.torneio.estado);
@@ -193,7 +203,7 @@ function lerGols(valor: FormDataEntryValue | null): number {
 function abrirPlacar(partidaId: string): void {
   camposParaLimpar.add("gols-primeiro").add("gols-segundo"); // começa com o placar atual
   focarGols = true;
-  atualizar({ editandoPartidaId: partidaId, erroPlacar: null });
+  atualizar({ editandoPartidaId: partidaId, erroPlacar: null, editandoDesempateId: null });
 }
 
 async function aoSalvarPlacar(evento: SubmitEvent, partidaId: string): Promise<void> {
@@ -210,6 +220,39 @@ async function aoSalvarPlacar(evento: SubmitEvent, partidaId: string): Promise<v
 
 async function aoApagarPlacar(partidaId: string): Promise<void> {
   await alterarTorneio((estado) => apagarPlacar(estado, partidaId), { editandoPartidaId: null }, undefined, "erroPlacar");
+}
+
+async function aoEscolherDesempate(escolha: EscolhaDeDesempate): Promise<void> {
+  const pergunta =
+    escolha === "partida-de-desempate"
+      ? "Resolver o 1º lugar com partida de desempate?\n\nA escolha não poderá ser trocada depois."
+      : "Dividir o 1º lugar entre os empatados?\n\nA escolha não poderá ser trocada depois.";
+  if (!window.confirm(pergunta)) return;
+  await alterarTorneio((estado) => escolherDesempate(estado, escolha), {}, undefined, "erroDesempate");
+}
+
+function abrirPlacarDoDesempate(partidaId: string): void {
+  camposParaLimpar.add("desempate-primeiro").add("desempate-segundo").add("penaltis-primeiro").add("penaltis-segundo");
+  focarGols = true;
+  atualizar({ editandoDesempateId: partidaId, erroDesempate: null, editandoPartidaId: null });
+}
+
+async function aoSalvarPlacarDoDesempate(evento: SubmitEvent, partidaId: string): Promise<void> {
+  evento.preventDefault();
+  const dados = new FormData(evento.target as HTMLFormElement);
+  const [primeiro, segundo] = [lerGols(dados.get("desempate-primeiro")), lerGols(dados.get("desempate-segundo"))];
+  const penaltisDigitados = [dados.get("penaltis-primeiro"), dados.get("penaltis-segundo")].some(
+    (v) => String(v ?? "").trim() !== "",
+  );
+  const penaltis = penaltisDigitados
+    ? { primeiro: lerGols(dados.get("penaltis-primeiro")), segundo: lerGols(dados.get("penaltis-segundo")) }
+    : null;
+  await alterarTorneio(
+    (estado) => lancarPlacarDoDesempate(estado, partidaId, primeiro, segundo, penaltis),
+    { editandoDesempateId: null },
+    undefined,
+    "erroDesempate",
+  );
 }
 
 async function aoAdicionarParticipante(evento: SubmitEvent): Promise<void> {
@@ -273,7 +316,7 @@ function desenhar(): void {
   }
   if (focarGols) {
     focarGols = false;
-    raiz.querySelector<HTMLInputElement>('input[name="gols-primeiro"]')?.select();
+    raiz.querySelector<HTMLInputElement>('input[name="gols-primeiro"], input[name="desempate-primeiro"]')?.select();
   }
 }
 
@@ -330,7 +373,10 @@ function conteudo(): HTMLElement {
     const estado = tela.torneio.estado;
     if (faseDoTorneio(estado) === "em-andamento") {
       // A classificação já lista todos os participantes; a lista separada só serve nas inscrições.
-      main.append(secaoClassificacao(estado), secaoRodadas(estado));
+      main.append(secaoClassificacao(estado));
+      const desempate = secaoDesempate(estado);
+      if (desempate) main.append(desempate);
+      main.append(secaoRodadas(estado));
     } else {
       main.append(secaoParticipantes(estado));
     }
@@ -399,6 +445,160 @@ function secaoClassificacao(estado: EstadoTorneio): HTMLElement {
       ),
     ),
   );
+}
+
+/** Nomes numa frase: "Ana", "Ana e Bruno", "Ana, Bruno e Carla". */
+function listaDeNomes(estado: EstadoTorneio, ids: readonly string[]): string {
+  const nomes = ids.map((id) => nomeDoParticipante(estado, id));
+  return nomes.length <= 1 ? (nomes[0] ?? "") : `${nomes.slice(0, -1).join(", ")} e ${nomes[nomes.length - 1]}`;
+}
+
+/** O desempate do 1º lugar: aviso, escolha do organizador, partidas de desempate e o resultado. */
+function secaoDesempate(estado: EstadoTorneio): HTMLElement | null {
+  const situacao = situacaoDoDesempate(estado);
+  if (situacao.tipo === "sem-empate") return null;
+  const organizador = tela.sessao !== null;
+  const secao = el(
+    "section",
+    { class: "cartao desempate" },
+    el("h2", { class: "titulo-secao" }, "Desempate do 1º lugar"),
+    el(
+      "p",
+      { class: "suave" },
+      `${listaDeNomes(estado, situacao.empatados)} terminaram empatados no 1º lugar em todos os critérios.`,
+    ),
+  );
+
+  if (situacao.tipo === "aguardando-escolha") {
+    if (organizador) {
+      const partida = el("button", { class: "botao", type: "button", disabled: tela.enviando }, "Partida de desempate");
+      partida.addEventListener("click", () => void aoEscolherDesempate("partida-de-desempate"));
+      const dividida = el(
+        "button",
+        { class: "botao botao-secundario", type: "button", disabled: tela.enviando },
+        "Posição dividida",
+      );
+      dividida.addEventListener("click", () => void aoEscolherDesempate("posicao-dividida"));
+      secao.append(el("p", {}, "Como resolver?"), el("div", { class: "acoes" }, partida, dividida));
+    } else {
+      secao.append(el("p", {}, "O organizador vai decidir como resolver."));
+    }
+  }
+
+  if (situacao.tipo === "aguardando-sorteio") {
+    secao.append(
+      el("p", {}, "Partida de desempate escolhida. O sorteio do mata-mata entre os empatados ainda não está disponível."),
+    );
+  }
+
+  if ((situacao.tipo === "em-disputa" || situacao.tipo === "resolvido") && situacao.partidas.length > 0) {
+    secao.append(
+      el("ul", { class: "partidas" }, ...situacao.partidas.map((p) => linhaPartidaDeDesempate(estado, p, organizador))),
+    );
+  }
+
+  if (situacao.tipo === "resolvido") {
+    secao.append(
+      el(
+        "p",
+        { class: "resultado-desempate" },
+        situacao.escolha === "posicao-dividida"
+          ? `Posição dividida: ${listaDeNomes(estado, situacao.campeoes)} dividem o 1º lugar.`
+          : `${listaDeNomes(estado, situacao.campeoes)} venceu o desempate e fica com o 1º lugar.`,
+      ),
+    );
+  }
+
+  if (tela.erroDesempate && tela.editandoDesempateId === null) {
+    secao.append(el("p", { class: "erro", role: "alert" }, tela.erroDesempate));
+  }
+  return secao;
+}
+
+/** "2 (4) × (3) 2" com pênaltis, "2 × 1" sem. */
+function textoDoPlacarDeDesempate(partida: PartidaDeDesempate): string {
+  if (!partida.placar) return "a jogar";
+  const { placar, penaltis } = partida;
+  return penaltis
+    ? `${placar.primeiro} (${penaltis.primeiro}) × (${penaltis.segundo}) ${placar.segundo}`
+    : `${placar.primeiro} × ${placar.segundo}`;
+}
+
+function linhaPartidaDeDesempate(estado: EstadoTorneio, partida: PartidaDeDesempate, organizador: boolean): HTMLElement {
+  const nomePrimeiro = nomeDoParticipante(estado, partida.primeiro);
+  const nomeSegundo = nomeDoParticipante(estado, partida.segundo);
+
+  if (organizador && tela.editandoDesempateId === partida.id) {
+    const campo = (nome: string, rotulo: string, valor: number | undefined) =>
+      el("input", {
+        name: nome,
+        type: "number",
+        inputmode: "numeric",
+        min: "0",
+        step: "1",
+        value: valor === undefined ? "" : String(valor),
+        "aria-label": rotulo,
+        class: "campo-gols",
+      });
+    const form = el(
+      "form",
+      { class: "editor-placar", novalidate: true },
+      el(
+        "div",
+        { class: "partida" },
+        el("span", { class: "lado lado-primeiro" }, nomePrimeiro),
+        el(
+          "span",
+          { class: "placar-campos" },
+          campo("desempate-primeiro", `Gols de ${nomePrimeiro}`, partida.placar?.primeiro),
+          el("span", { class: "versus" }, "×"),
+          campo("desempate-segundo", `Gols de ${nomeSegundo}`, partida.placar?.segundo),
+        ),
+        el("span", { class: "lado lado-segundo" }, nomeSegundo),
+      ),
+      el(
+        "div",
+        { class: "partida penaltis" },
+        el("span", { class: "lado lado-primeiro suave" }, "Pênaltis"),
+        el(
+          "span",
+          { class: "placar-campos" },
+          campo("penaltis-primeiro", `Pênaltis de ${nomePrimeiro}`, partida.penaltis?.primeiro),
+          el("span", { class: "versus" }, "×"),
+          campo("penaltis-segundo", `Pênaltis de ${nomeSegundo}`, partida.penaltis?.segundo),
+        ),
+        el("span", { class: "lado lado-segundo suave" }, "só se empatar"),
+      ),
+      tela.erroDesempate && el("p", { class: "erro", role: "alert" }, tela.erroDesempate),
+      el(
+        "div",
+        { class: "acoes" },
+        el("button", { class: "botao", type: "submit", disabled: tela.enviando }, "Salvar placar"),
+        botaoTexto("Cancelar", () => atualizar({ editandoDesempateId: null, erroDesempate: null })),
+      ),
+    );
+    form.addEventListener("submit", (e) => void aoSalvarPlacarDoDesempate(e, partida.id));
+    return el("li", { class: "partida-editando" }, form);
+  }
+
+  const conteudo = [
+    el("span", { class: "lado lado-primeiro" }, `Desempate: ${nomePrimeiro}`),
+    el("span", { class: partida.placar ? "placar" : "placar placar-pendente" }, textoDoPlacarDeDesempate(partida)),
+    el("span", { class: "lado lado-segundo" }, nomeSegundo),
+  ];
+  const classe = `partida${partida.placar ? "" : " pendente"}`;
+  if (!organizador) return el("li", { class: classe }, ...conteudo);
+  const botao = el(
+    "button",
+    {
+      class: `${classe} partida-botao`,
+      type: "button",
+      "aria-label": `${partida.placar ? "Corrigir" : "Lançar"} placar do desempate entre ${nomePrimeiro} e ${nomeSegundo}`,
+    },
+    ...conteudo,
+  );
+  botao.addEventListener("click", () => abrirPlacarDoDesempate(partida.id));
+  return el("li", {}, botao);
 }
 
 function secaoRodadas(estado: EstadoTorneio): HTMLElement {
