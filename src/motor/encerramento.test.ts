@@ -128,7 +128,7 @@ describe("depois do encerramento", () => {
   // precisa recusar um torneio encerrado, inclusive as que forem criadas depois.
   it("toda operação do motor recusa alterar um torneio encerrado", () => {
     const estado = estadoDe(encerrarTorneio(anaCampea()));
-    const naoAlteramUmTorneio = new Set(["criarTorneio", "lerEstado"]);
+    const naoAlteramUmTorneio = new Set(["criarTorneio", "criarNovoTorneio", "lerEstado"]);
     const operacoes = Object.entries(motor).filter(
       ([nome, valor]) => typeof valor === "function" && !naoAlteramUmTorneio.has(nome),
     ) as [string, (...args: unknown[]) => unknown][];

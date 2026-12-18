@@ -43,6 +43,32 @@ export async function guardarNovoTorneio(estado: EstadoTorneio): Promise<Torneio
   return { id: data.id as string, estado: lerEstado(data.estado) };
 }
 
+/**
+ * Guarda um torneio novo no lugar do atual. O anterior continua no banco, só deixa
+ * de ser o atual. Precisa ser nesta ordem: o banco aceita no máximo um torneio atual.
+ */
+export async function substituirTorneioAtual(
+  anteriorId: string,
+  estado: EstadoTorneio,
+): Promise<TorneioGuardado> {
+  const { data, error } = await supabase
+    .from("torneios")
+    .update({ atual: false })
+    .eq("id", anteriorId)
+    .eq("atual", true)
+    .select("id");
+  if (error) throw error;
+  // Sem login, ou se o anterior já não era o atual (outro aparelho criou um antes).
+  if (!data || data.length === 0) throw new Error("O torneio atual mudou ou falta entrar como organizador.");
+  try {
+    return await guardarNovoTorneio(estado);
+  } catch (erro) {
+    // Sem o novo, o anterior volta a ser o atual, para o link não ficar vazio.
+    await supabase.from("torneios").update({ atual: true }).eq("id", anteriorId);
+    throw erro;
+  }
+}
+
 /** Guarda o novo estado de um torneio que já existe. */
 export async function salvarTorneio(id: string, estado: EstadoTorneio): Promise<void> {
   const { data, error } = await supabase

@@ -136,7 +136,8 @@ export type CodigoDeErro =
   | "penaltis-obrigatorios"
   | "penaltis-empatados"
   | "nao-pode-encerrar"
-  | "torneio-encerrado";
+  | "torneio-encerrado"
+  | "torneio-nao-encerrado";
 
 export interface ErroDeRegra {
   codigo: CodigoDeErro;
@@ -185,6 +186,26 @@ export function criarTorneio(nome: string, modalidade: Modalidade = "turno-unico
     rodadas: [],
     desempate: null,
   });
+}
+
+/** Um novo torneio só pode ser criado depois do encerramento do atual. */
+export function podeCriarNovoTorneio(atual: EstadoTorneio): boolean {
+  return atual.fase === "encerrado";
+}
+
+/**
+ * Cria o torneio que substitui o atual no link. O atual não é alterado:
+ * continua guardado, apenas deixa de ser o que o link mostra.
+ */
+export function criarNovoTorneio(
+  atual: EstadoTorneio,
+  nome: string,
+  modalidade: Modalidade = "turno-unico",
+): Resultado {
+  if (!podeCriarNovoTorneio(atual)) {
+    return falha("torneio-nao-encerrado", "Encerre o torneio atual antes de criar um novo.");
+  }
+  return criarTorneio(nome, modalidade);
 }
 
 /**
