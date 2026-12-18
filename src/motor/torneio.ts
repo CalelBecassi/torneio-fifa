@@ -20,6 +20,8 @@ export interface Partida {
   segundo: string;
   /** null enquanto a partida não foi jogada. */
   placar: Placar | null;
+  /** Id do participante que não jogou, quando a partida foi W.O.; null numa partida normal. */
+  wo: string | null;
 }
 
 /** Uma linha da classificação. */
@@ -124,8 +126,8 @@ export function lerEstado(guardado: unknown): EstadoTorneio {
     proximoIdParticipante: Math.max(bruto.proximoIdParticipante ?? 1, maiorId + 1),
     rodadas: (Array.isArray(bruto.rodadas) ? bruto.rodadas : []).map((rodada) => ({
       ...rodada,
-      // Partidas guardadas antes dos placares não têm o campo.
-      partidas: rodada.partidas.map((partida) => ({ ...partida, placar: partida.placar ?? null })),
+      // Partidas guardadas antes dos placares ou do W.O. não têm esses campos.
+      partidas: rodada.partidas.map((partida) => ({ ...partida, placar: partida.placar ?? null, wo: partida.wo ?? null })),
     })),
   };
 }
@@ -167,7 +169,7 @@ function gerarTurno(ids: readonly string[]): Rodada[] {
       }
       // Alterna quem aparece primeiro, para ninguém ficar sempre do mesmo lado.
       const [primeiro, segundo] = (r + i) % 2 === 0 ? [a, b] : [b, a];
-      partidas.push({ id: `r${r + 1}-${partidas.length + 1}`, primeiro, segundo, placar: null });
+      partidas.push({ id: `r${r + 1}-${partidas.length + 1}`, primeiro, segundo, placar: null, wo: null });
     }
     rodadas.push({ numero: r + 1, partidas, folga });
     // Gira todos menos o primeiro.
@@ -206,23 +208,44 @@ function golsValidos(gols: number): boolean {
 function alterarPartida(
   estado: EstadoTorneio,
   partidaId: string,
-  mudanca: (partida: Partida) => Partida,
+  mudanca: (partida: Partida) => Partida | ErroDeRegra,
 ): Resultado {
   if (estado.fase !== "em-andamento") {
     return falha("torneio-nao-comecou", "Os placares só podem ser lançados depois que o torneio começa.");
   }
-  const existe = estado.rodadas.some((r) => r.partidas.some((p) => p.id === partidaId));
-  if (!existe) return falha("partida-inexistente", "Essa partida não existe.");
+  const atual = estado.rodadas.flatMap((r) => r.partidas).find((p) => p.id === partidaId);
+  if (!atual) return falha("partida-inexistente", "Essa partida não existe.");
+  const nova = mudanca(atual);
+  if ("codigo" in nova) return { ok: false, erro: nova };
   return sucesso({
     ...estado,
     rodadas: estado.rodadas.map((rodada) => ({
       ...rodada,
-      partidas: rodada.partidas.map((p) => (p.id === partidaId ? mudanca(p) : p)),
+      partidas: rodada.partidas.map((p) => (p.id === partidaId ? nova : p)),
     })),
   });
 }
 
-/** Lança ou corrige o placar de uma partida, em qualquer ordem. Empates são aceitos. */
+const GOLS_INVALIDOS: ErroDeRegra = {
+  codigo: "placar-invalido",
+  mensagem: "Os gols precisam ser números inteiros, de 0 para cima.",
+};
+
+/** Num W.O., a vitória é do adversário de quem não jogou. */
+function validarPlacarDoWO(partida: Partida, ausenteId: string, placar: Placar): ErroDeRegra | null {
+  if (!golsValidos(placar.primeiro) || !golsValidos(placar.segundo)) return GOLS_INVALIDOS;
+  const [golsAusente, golsAdversario] =
+    partida.primeiro === ausenteId ? [placar.primeiro, placar.segundo] : [placar.segundo, placar.primeiro];
+  if (golsAdversario <= golsAusente) {
+    return { codigo: "placar-invalido", mensagem: "No W.O., o placar precisa dar a vitória ao adversário de quem não jogou." };
+  }
+  return null;
+}
+
+/**
+ * Lança ou corrige o placar de uma partida, em qualquer ordem. Empates são aceitos.
+ * A partida fica normal: se era W.O., deixa de ser.
+ */
 export function lancarPlacar(
   estado: EstadoTorneio,
   partidaId: string,
@@ -235,12 +258,46 @@ export function lancarPlacar(
   return alterarPartida(estado, partidaId, (p) => ({
     ...p,
     placar: { primeiro: golsPrimeiro, segundo: golsSegundo },
+    wo: null,
   }));
 }
 
-/** Apaga o placar, devolvendo a partida ao estado de não jogada. */
+/** O placar sugerido para um W.O.: 3 x 0 para o adversário de quem não jogou. */
+export function placarPadraoDoWO(partida: Partida, ausenteId: string): Placar {
+  return partida.primeiro === ausenteId ? { primeiro: 0, segundo: 3 } : { primeiro: 3, segundo: 0 };
+}
+
+/**
+ * Marca a partida como W.O. de quem não jogou. Sem gols informados, usa o placar padrão
+ * (3 x 0 para o adversário). O W.O. conta na classificação como partida normal.
+ */
+export function marcarWO(
+  estado: EstadoTorneio,
+  partidaId: string,
+  ausenteId: string,
+  golsPrimeiro?: number,
+  golsSegundo?: number,
+): Resultado {
+  return alterarPartida(estado, partidaId, (p) => {
+    if (ausenteId !== p.primeiro && ausenteId !== p.segundo) {
+      return { codigo: "participante-inexistente", mensagem: "Escolha um dos dois participantes da partida." };
+    }
+    const placar =
+      golsPrimeiro === undefined || golsSegundo === undefined
+        ? placarPadraoDoWO(p, ausenteId)
+        : { primeiro: golsPrimeiro, segundo: golsSegundo };
+    return validarPlacarDoWO(p, ausenteId, placar) ?? { ...p, wo: ausenteId, placar };
+  });
+}
+
+/** Transforma um W.O. em partida normal, mantendo o placar registrado. */
+export function desmarcarWO(estado: EstadoTorneio, partidaId: string): Resultado {
+  return alterarPartida(estado, partidaId, (p) => ({ ...p, wo: null }));
+}
+
+/** Apaga o placar (e o W.O., se houver), devolvendo a partida ao estado de não jogada. */
 export function apagarPlacar(estado: EstadoTorneio, partidaId: string): Resultado {
-  return alterarPartida(estado, partidaId, (p) => ({ ...p, placar: null }));
+  return alterarPartida(estado, partidaId, (p) => ({ ...p, placar: null, wo: null }));
 }
 
 // ── Classificação ────────────────────────────────────────────────────────

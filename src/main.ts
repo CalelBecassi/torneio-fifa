@@ -8,9 +8,11 @@ import {
   classificacao,
   criarTorneio,
   lancarPlacar,
+  marcarWO,
   faseDoTorneio,
   iniciarTorneio,
   nomeDoParticipante,
+  placarPadraoDoWO,
   participantes,
   rodadas,
   removerParticipante,
@@ -18,6 +20,7 @@ import {
   tituloDoTorneio,
   type EstadoTorneio,
   type Participante,
+  type Placar,
   type Partida,
   type Resultado,
 } from "./motor/torneio";
@@ -52,6 +55,10 @@ interface Tela {
   /** Partida cujo placar está aberto para lançar ou corrigir. */
   editandoPartidaId: string | null;
   erroPlacar: string | null;
+  /** No editor da partida: id de quem não jogou (W.O.), ou null para partida normal. */
+  woEditando: string | null;
+  /** Placar a preencher nos campos de gols no próximo desenho (ex.: 3 x 0 ao marcar W.O.). */
+  golsSugeridos: Placar | null;
 }
 
 const tela: Tela = {
@@ -68,6 +75,8 @@ const tela: Tela = {
   erroParticipante: null,
   editandoPartidaId: null,
   erroPlacar: null,
+  woEditando: null,
+  golsSugeridos: null,
 };
 
 /** Campos que devem voltar vazios no próximo desenho (ex.: depois de adicionar). */
@@ -188,26 +197,43 @@ function lerGols(valor: FormDataEntryValue | null): number {
   return texto === "" ? Number.NaN : Number(texto);
 }
 
-function abrirPlacar(partidaId: string): void {
+const PLACAR_FECHADO: Partial<Tela> = { editandoPartidaId: null, woEditando: null, golsSugeridos: null };
+
+function abrirPlacar(partida: Partida): void {
   camposParaLimpar.add("gols-primeiro").add("gols-segundo"); // começa com o placar atual
   focarGols = true;
-  atualizar({ editandoPartidaId: partidaId, erroPlacar: null });
+  atualizar({ editandoPartidaId: partida.id, erroPlacar: null, woEditando: partida.wo, golsSugeridos: null });
+}
+
+/** Escolhe no editor se a partida foi normal ou W.O. de um dos lados; o W.O. já preenche 3 x 0. */
+function escolherWO(partida: Partida, ausenteId: string | null): void {
+  if (ausenteId === tela.woEditando) return;
+  if (ausenteId !== null) camposParaLimpar.add("gols-primeiro").add("gols-segundo");
+  atualizar({
+    woEditando: ausenteId,
+    golsSugeridos: ausenteId === null ? null : placarPadraoDoWO(partida, ausenteId),
+    erroPlacar: null,
+  });
 }
 
 async function aoSalvarPlacar(evento: SubmitEvent, partidaId: string): Promise<void> {
   evento.preventDefault();
   const dados = new FormData(evento.target as HTMLFormElement);
   const [primeiro, segundo] = [lerGols(dados.get("gols-primeiro")), lerGols(dados.get("gols-segundo"))];
+  const ausente = tela.woEditando;
   await alterarTorneio(
-    (estado) => lancarPlacar(estado, partidaId, primeiro, segundo),
-    { editandoPartidaId: null },
+    (estado) =>
+      ausente === null
+        ? lancarPlacar(estado, partidaId, primeiro, segundo)
+        : marcarWO(estado, partidaId, ausente, primeiro, segundo),
+    PLACAR_FECHADO,
     undefined,
     "erroPlacar",
   );
 }
 
 async function aoApagarPlacar(partidaId: string): Promise<void> {
-  await alterarTorneio((estado) => apagarPlacar(estado, partidaId), { editandoPartidaId: null }, undefined, "erroPlacar");
+  await alterarTorneio((estado) => apagarPlacar(estado, partidaId), PLACAR_FECHADO, undefined, "erroPlacar");
 }
 
 async function aoAdicionarParticipante(evento: SubmitEvent): Promise<void> {
@@ -438,9 +464,36 @@ function linhaPartida(estado: EstadoTorneio, partida: Partida): HTMLElement {
         "aria-label": rotulo,
         class: "campo-gols",
       });
+    const sugerido = tela.golsSugeridos ?? partida.placar ?? undefined;
+    const opcao = (texto: string, ausenteId: string | null) => {
+      const botao = el(
+        "button",
+        {
+          type: "button",
+          class: "opcao-wo",
+          "aria-pressed": tela.woEditando === ausenteId ? "true" : "false",
+        },
+        texto,
+      );
+      botao.addEventListener("click", () => escolherWO(partida, ausenteId));
+      return botao;
+    };
     const form = el(
       "form",
       { class: "editor-placar", novalidate: true },
+      el(
+        "div",
+        { class: "escolha-wo", role: "group", "aria-label": "Como foi a partida" },
+        opcao("Jogada", null),
+        opcao(`W.O. de ${nomePrimeiro}`, partida.primeiro),
+        opcao(`W.O. de ${nomeSegundo}`, partida.segundo),
+      ),
+      tela.woEditando !== null &&
+        el(
+          "p",
+          { class: "suave dica-wo" },
+          `${nomeDoParticipante(estado, tela.woEditando)} não jogou. O placar pode ser alterado, mas a vitória é do adversário.`,
+        ),
       el(
         "div",
         { class: "partida" },
@@ -448,9 +501,9 @@ function linhaPartida(estado: EstadoTorneio, partida: Partida): HTMLElement {
         el(
           "span",
           { class: "placar-campos" },
-          gols("gols-primeiro", `Gols de ${nomePrimeiro}`, partida.placar?.primeiro),
+          gols("gols-primeiro", `Gols de ${nomePrimeiro}`, sugerido?.primeiro),
           el("span", { class: "versus" }, "×"),
-          gols("gols-segundo", `Gols de ${nomeSegundo}`, partida.placar?.segundo),
+          gols("gols-segundo", `Gols de ${nomeSegundo}`, sugerido?.segundo),
         ),
         el("span", { class: "lado lado-segundo" }, nomeSegundo),
       ),
@@ -460,25 +513,36 @@ function linhaPartida(estado: EstadoTorneio, partida: Partida): HTMLElement {
         { class: "acoes" },
         el("button", { class: "botao", type: "submit", disabled: tela.enviando }, "Salvar placar"),
         partida.placar && botaoTexto("Apagar placar", () => void aoApagarPlacar(partida.id)),
-        botaoTexto("Cancelar", () => atualizar({ editandoPartidaId: null, erroPlacar: null })),
+        botaoTexto("Cancelar", () => atualizar({ ...PLACAR_FECHADO, erroPlacar: null })),
       ),
     );
     form.addEventListener("submit", (e) => void aoSalvarPlacar(e, partida.id));
     return el("li", { class: "partida-editando" }, form);
   }
 
+  const ausente = partida.wo ? nomeDoParticipante(estado, partida.wo) : null;
   const placar = partida.placar
     ? el(
         "span",
-        { class: "placar", "aria-label": `${partida.placar.primeiro} a ${partida.placar.segundo}` },
+        {
+          class: "placar",
+          "aria-label": `${partida.placar.primeiro} a ${partida.placar.segundo}${ausente ? `, W.O.: ${ausente} não jogou` : ""}`,
+        },
         `${partida.placar.primeiro} × ${partida.placar.segundo}`,
       )
     : el("span", { class: "placar placar-pendente" }, "a jogar");
 
+  const lado = (id: string, nome: string, classe: string) =>
+    el(
+      "span",
+      { class: `lado ${classe}` },
+      nome,
+      partida.wo === id && el("span", { class: "marca-wo", title: `${nome} não jogou`, "aria-hidden": "true" }, "W.O."),
+    );
   const conteudo = [
-    el("span", { class: "lado lado-primeiro" }, nomePrimeiro),
+    lado(partida.primeiro, nomePrimeiro, "lado-primeiro"),
     placar,
-    el("span", { class: "lado lado-segundo" }, nomeSegundo),
+    lado(partida.segundo, nomeSegundo, "lado-segundo"),
   ];
   const classe = `partida${partida.placar ? "" : " pendente"}`;
 
@@ -493,7 +557,7 @@ function linhaPartida(estado: EstadoTorneio, partida: Partida): HTMLElement {
     },
     ...conteudo,
   );
-  botao.addEventListener("click", () => abrirPlacar(partida.id));
+  botao.addEventListener("click", () => abrirPlacar(partida));
   return el("li", {}, botao);
 }
 
