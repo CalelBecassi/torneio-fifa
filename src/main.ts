@@ -7,8 +7,11 @@ import {
   apagarPlacar,
   campeoes,
   chaveProvisoria,
+  decidirDisputaDoTerceiro,
   encerrarTorneio,
   podeEncerrar,
+  podio,
+  situacaoDoTerceiroLugar,
   classificacao,
   criarNovoTorneio,
   criarTorneio,
@@ -410,6 +413,10 @@ async function aoDesmarcarWODaChave(partidaId: string): Promise<void> {
   await alterarTorneio((estado) => desmarcarWODoMataMata(estado, partidaId), CHAVE_FECHADA, undefined, "erroChave");
 }
 
+async function aoDecidirDisputaDoTerceiro(havera: boolean): Promise<void> {
+  await alterarTorneio((estado) => decidirDisputaDoTerceiro(estado, havera), CHAVE_FECHADA, undefined, "erroChave");
+}
+
 async function aoAdicionarParticipante(evento: SubmitEvent): Promise<void> {
   evento.preventDefault();
   const nome = String(new FormData(evento.target as HTMLFormElement).get("novo-participante") ?? "");
@@ -767,8 +774,26 @@ function podeEditar(estado: EstadoTorneio): boolean {
   return tela.sessao !== null && statusDoTorneio(estado) !== "encerrado";
 }
 
-/** O anúncio do campeão (ou dos campeões, com posição dividida), em destaque no topo. */
+/** O anúncio do campeão (ou dos campeões, com posição dividida), em destaque no topo; no mata-mata, o pódio. */
 function secaoCampeao(estado: EstadoTorneio): HTMLElement {
+  const premiados = podio(estado);
+  if (premiados) {
+    const degrau = (titulo: string, id: string) =>
+      el("li", {}, el("span", { class: "podio-titulo" }, titulo), el("span", { class: "podio-nome" }, nomeDoParticipante(estado, id)));
+    return el(
+      "section",
+      { class: "cartao campeao", role: "status" },
+      el("p", { class: "campeao-rotulo" }, "Torneio encerrado"),
+      el("p", { class: "campeao-titulo" }, "Campeão"),
+      el("p", { class: "campeao-nome" }, nomeDoParticipante(estado, premiados.campeao)),
+      el(
+        "ol",
+        { class: "podio", "aria-label": "Pódio" },
+        degrau("Vice", premiados.vice),
+        premiados.terceiro !== null && degrau("3º lugar", premiados.terceiro),
+      ),
+    );
+  }
   const ids = campeoes(estado);
   return el(
     "section",
@@ -810,7 +835,9 @@ function secaoEncerramento(estado: EstadoTorneio): HTMLElement | null {
       "p",
       { class: "suave" },
       formatoDoTorneio(estado) === "mata-mata"
-        ? "A final tem placar. Revise os placares e encerre para anunciar o campeão."
+        ? situacaoDoTerceiroLugar(estado).partida
+          ? "A final e a disputa de 3º lugar têm placar. Revise os placares e encerre para anunciar o pódio."
+          : "A final tem placar. Revise os placares e encerre para anunciar o campeão."
         : "Todas as partidas têm placar. Revise os placares e encerre para anunciar o campeão.",
     ),
     el("div", { class: "acoes" }, botao),
@@ -1064,7 +1091,10 @@ function linhaPartidaDeDesempate(estado: EstadoTorneio, partida: PartidaDeDesemp
 /** O mata-mata em lista por fase, da 1ª à final. */
 function secaoMataMata(estado: EstadoTorneio): HTMLElement {
   const fases = fasesDaChave(estado);
-  const todas = fases.flatMap((f) => f.partidas);
+  const terceiro = situacaoDoTerceiroLugar(estado);
+  const todas = [...fases.flatMap((f) => f.partidas), ...(terceiro.partida ? [terceiro.partida] : [])];
+  const blocoDoTerceiro = blocoDisputaDoTerceiro(estado);
+  const ultima = fases.length - 1;
   const jogadas = todas.filter((p) => p.placar).length;
   return el(
     "section",
@@ -1082,7 +1112,46 @@ function secaoMataMata(estado: EstadoTorneio): HTMLElement {
         ? "Toque numa partida para lançar ou corrigir o placar, ou marcar W.O. Se empatar, lance também os pênaltis."
         : "Cada partida elimina o perdedor; o vencedor avança para a fase seguinte.",
     ),
-    ...fases.map((fase) => faseDaChave(estado, fase)),
+    // A disputa de 3º lugar aparece entre as semifinais e a final.
+    ...fases.flatMap((fase, i) => (i === ultima && blocoDoTerceiro ? [blocoDoTerceiro, faseDaChave(estado, fase)] : [faseDaChave(estado, fase)])),
+  );
+}
+
+/**
+ * A disputa de 3º lugar: a pergunta ao organizador quando as duas semifinais têm vencedor,
+ * a partida (entre os perdedores das semifinais) quando haverá, e a opção de mudar de ideia
+ * enquanto nem a final nem a disputa têm placar.
+ */
+function blocoDisputaDoTerceiro(estado: EstadoTorneio): HTMLElement | null {
+  const situacao = situacaoDoTerceiroLugar(estado);
+  const organizador = podeEditar(estado);
+  if (situacao.decisao === "indisponivel") return null;
+  if (situacao.decisao === "sem-disputa" && !(organizador && situacao.podeDecidir)) return null;
+  const botao = (texto: string, havera: boolean, secundario = false) => {
+    const b = el("button", { class: secundario ? "botao botao-secundario" : "botao", type: "button", disabled: tela.enviando }, texto);
+    b.addEventListener("click", () => void aoDecidirDisputaDoTerceiro(havera));
+    return b;
+  };
+  const erro = tela.erroChave && tela.editandoChaveId === null && el("p", { class: "erro", role: "alert" }, tela.erroChave);
+  const cartao = (...filhos: (HTMLElement | false | null)[]) =>
+    el("article", { class: "cartao rodada disputa-terceiro" }, el("h3", {}, "Disputa de 3º lugar"), ...filhos, erro);
+
+  if (situacao.decisao === "pendente") {
+    if (!organizador) return cartao(el("p", { class: "suave" }, "O organizador vai decidir se haverá disputa de 3º lugar."));
+    return cartao(
+      el("p", {}, "As semifinais terminaram. Haverá disputa de 3º lugar entre os perdedores? A final só pode ser lançada depois dessa decisão."),
+      el("div", { class: "acoes" }, botao("Haverá disputa", true), botao("Sem disputa", false, true)),
+    );
+  }
+  if (situacao.decisao === "sem-disputa") {
+    return cartao(
+      el("p", { class: "suave" }, "Sem disputa de 3º lugar."),
+      botaoTexto("Mudar: haverá disputa", () => void aoDecidirDisputaDoTerceiro(true)),
+    );
+  }
+  return cartao(
+    el("ul", { class: "partidas" }, linhaPartidaDaChave(estado, situacao.partida!, "Perdedor")),
+    organizador && situacao.podeDecidir && botaoTexto("Mudar: sem disputa", () => void aoDecidirDisputaDoTerceiro(false)),
   );
 }
 
@@ -1106,10 +1175,11 @@ function faseDaChave(estado: EstadoTorneio, fase: FaseDaChave): HTMLElement {
   );
 }
 
-function linhaPartidaDaChave(estado: EstadoTorneio, partida: PartidaDaChave): HTMLElement {
+/** Uma partida da chave; na disputa de 3º lugar, os lados vêm dos perdedores das semifinais. */
+function linhaPartidaDaChave(estado: EstadoTorneio, partida: PartidaDaChave, origem: "Vencedor" | "Perdedor" = "Vencedor"): HTMLElement {
   const organizador = podeEditar(estado);
-  const nome = (id: string | null, origem: number | null) =>
-    id !== null ? nomeDoParticipante(estado, id) : `Vencedor do jogo ${origem ?? "?"}`;
+  const nome = (id: string | null, jogo: number | null) =>
+    id !== null ? nomeDoParticipante(estado, id) : `${origem} do jogo ${jogo ?? "?"}`;
   const nomePrimeiro = nome(partida.primeiro, partida.origemDoPrimeiro);
   const nomeSegundo = nome(partida.segundo, partida.origemDoSegundo);
   const definida = partida.primeiro !== null && partida.segundo !== null;
