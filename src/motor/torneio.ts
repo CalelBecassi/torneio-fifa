@@ -680,7 +680,7 @@ export const lancarPlacar = alteracao(function lancarPlacar(
 });
 
 /** O placar sugerido para um W.O.: 3 x 0 para o adversário de quem não jogou. */
-export function placarPadraoDoWO(partida: Partida, ausenteId: string): Placar {
+export function placarPadraoDoWO(partida: { primeiro: string | null }, ausenteId: string): Placar {
   return partida.primeiro === ausenteId ? { primeiro: 0, segundo: 3 } : { primeiro: 3, segundo: 0 };
 }
 
