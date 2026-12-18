@@ -67,6 +67,7 @@ import {
   type Placar,
   type Partida,
   type PartidaDaChave,
+  type PartidaDaChaveProvisoria,
   type PartidaDeDesempate,
   type Resultado,
   type VagaDaChave,
@@ -668,44 +669,26 @@ function blocoDesempateDoGrupo(estado: EstadoTorneio, desempate: DesempateDoGrup
   return bloco;
 }
 
-/** O nome de uma fase da chave provisória pelo número de partidas (mesmos nomes do mata-mata). */
-function nomeDaFase(partidas: number): string {
-  if (partidas === 1) return "Final";
-  if (partidas === 2) return "Semifinal";
-  if (partidas === 4) return "Quartas de final";
-  if (partidas === 8) return "Oitavas de final";
-  return `Fase de ${partidas * 2}`;
-}
-
 /**
  * A chave do mata-mata com quem estaria classificado se a fase de grupos acabasse agora:
- * os confrontos da 1ª fase, com a posição no grupo, e o caminho até a final.
+ * as partidas da 1ª fase, com a posição no grupo, e o caminho até a final.
  */
 function secaoChaveProvisoria(estado: EstadoTorneio): HTMLElement | null {
-  const confrontos = chaveProvisoria(estado);
-  if (confrontos.length === 0) return null;
-  const vaga = (v: VagaDaChave) => `${nomeDoParticipante(estado, v.participanteId)} (${v.posicao}º ${v.grupo})`;
-  const linha = (primeiro: string, segundo: string) =>
+  const chave = chaveProvisoria(estado);
+  if (chave.length === 0) return null;
+  const lado = (vaga: VagaDaChave | null, origem: number | null) =>
+    vaga ? `${nomeDoParticipante(estado, vaga.participanteId)} (${vaga.posicao}º ${vaga.grupo})` : `Vencedor do jogo ${origem}`;
+  const linha = (p: PartidaDaChaveProvisoria) =>
     el(
       "li",
       { class: "partida" },
-      el("span", { class: "lado lado-primeiro" }, primeiro),
+      el("span", { class: "lado lado-primeiro" }, lado(p.primeiro, p.origemDoPrimeiro)),
       el("span", { class: "versus" }, "×"),
-      el("span", { class: "lado lado-segundo" }, segundo),
+      el("span", { class: "lado lado-segundo" }, lado(p.segundo, p.origemDoSegundo)),
     );
-  const fase = (partidas: number, linhas: HTMLElement[]) =>
-    el("div", { class: "fase-mata-mata" }, el("h3", {}, nomeDaFase(partidas)), el("ul", { class: "partidas" }, ...linhas));
-
-  const fases = [fase(confrontos.length, confrontos.map((c) => linha(vaga(c.primeiro), vaga(c.segundo))))];
-  // Nas fases seguintes, os vencedores de cada par de jogos da fase anterior se enfrentam.
-  let jogosAntes = 0;
-  for (let anteriores = confrontos.length; anteriores > 1; anteriores /= 2) {
-    const linhas = Array.from({ length: anteriores / 2 }, (_, i) =>
-      linha(`Vencedor do jogo ${jogosAntes + 2 * i + 1}`, `Vencedor do jogo ${jogosAntes + 2 * i + 2}`),
-    );
-    fases.push(fase(anteriores / 2, linhas));
-    jogosAntes += anteriores;
-  }
+  const fases = chave.map((fase) =>
+    el("div", { class: "fase-mata-mata" }, el("h3", {}, fase.nome), el("ul", { class: "partidas" }, ...fase.partidas.map(linha))),
+  );
 
   return el(
     "section",

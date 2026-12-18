@@ -3,12 +3,13 @@
 
 import {
   MINIMO_POR_GRUPO,
-  chaveDosGrupos,
+  fasesDaChaveProvisoria,
+  vagasDaChaveDosGrupos,
   distribuirEmGrupos,
   gerarRodadasDosGrupos,
   gruposComClassificacao,
   rodadasComFolgas,
-  type ConfrontoDaChave,
+  type FaseDaChaveProvisoria,
   type Grupo,
   type GrupoComClassificacao,
   type GrupoPorCriterios,
@@ -43,7 +44,7 @@ import {
 
 export { cruzamentoDosGrupos } from "./grupos";
 export { placarPadraoDoWO } from "./placar";
-export type { ConfrontoDaChave, FolgaDeGrupo, Grupo, GrupoComClassificacao, PartidaDeGrupo, RodadaDosGrupos, VagaDaChave } from "./grupos";
+export type { FaseDaChaveProvisoria, FolgaDeGrupo, Grupo, GrupoComClassificacao, PartidaDaChaveProvisoria, PartidaDeGrupo, RodadaDosGrupos, VagaDaChave } from "./grupos";
 
 export type { ChaveDoMataMata, DecisaoDoTerceiro, FaseDaChave, PartidaDaChave, Podio, SituacaoDoTerceiro } from "./mata-mata";
 
@@ -703,15 +704,16 @@ export function rodadasDosGrupos(estado: EstadoTorneio): RodadaDosGrupos[] {
 }
 
 /**
- * A chave provisória: os confrontos da 1ª fase do mata-mata com quem estaria
- * classificado se a fase de grupos acabasse agora (os 2 primeiros de cada grupo na
- * classificação atual), no cruzamento estilo Copa e na ordem da chave. Vazia fora dos
+ * A chave provisória: as fases do mata-mata, já nomeadas e com as partidas numeradas, com
+ * quem estaria classificado se a fase de grupos acabasse agora (os 2 primeiros de cada
+ * grupo na classificação atual) nas partidas da 1ª fase, no cruzamento estilo Copa e na
+ * ordem da chave; nas fases seguintes, de que partida vem cada lado. Vazia fora dos
  * grupos e mata-mata, antes de iniciar e depois do encerramento da fase de grupos.
  */
-export function chaveProvisoria(estado: EstadoTorneio): ConfrontoDaChave[] {
+export function chaveProvisoria(estado: EstadoTorneio): FaseDaChaveProvisoria[] {
   if (estado.formato !== "grupos-e-mata-mata" || estado.grupos.length === 0) return [];
   if (faseDeGruposEncerrada(estado)) return [];
-  return chaveDosGrupos(gruposDoTorneio(estado));
+  return fasesDaChaveProvisoria(vagasDaChaveDosGrupos(gruposDoTorneio(estado)));
 }
 
 /** Nos grupos e mata-mata, a fase de grupos foi encerrada: o mata-mata já foi montado. */
@@ -747,7 +749,7 @@ export const encerrarFaseDeGrupos = alteracao(function encerrarFaseDeGrupos(esta
       "A fase de grupos só pode ser encerrada quando todas as partidas dos grupos têm placar e não há desempate pendente.",
     );
   }
-  const ordem = chaveDosGrupos(gruposDoTorneio(estado)).flatMap((c) => [c.primeiro.participanteId, c.segundo.participanteId]);
+  const ordem = vagasDaChaveDosGrupos(gruposDoTorneio(estado)).map((v) => v.participanteId);
   return sucesso({ ...estado, chave: montarChave(ordem) });
 });
 

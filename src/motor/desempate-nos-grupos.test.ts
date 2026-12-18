@@ -305,8 +305,8 @@ describe("desempate e chave provisória", () => {
     let estado = empateNo2(iniciado(6));
     const [, b, c] = membros(estado, 0) as [string, string, string];
     estado = venceDesempate(estado, partidasDe(desempatesDoGrupo(estado, "A")[0]!)[0]!, c);
-    const vagas = chaveProvisoria(estado).flatMap((x) => [x.primeiro, x.segundo]);
+    const vagas = chaveProvisoria(estado)[0]!.partidas.flatMap((p) => [p.primeiro, p.segundo]);
     expect(vagas).toContainEqual({ grupo: "A", posicao: 2, participanteId: c });
-    expect(vagas.some((v) => v.participanteId === b)).toBe(false);
+    expect(vagas.some((v) => v?.participanteId === b)).toBe(false);
   });
 });

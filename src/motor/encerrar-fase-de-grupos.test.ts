@@ -180,7 +180,7 @@ describe("encerrar a fase de grupos: montagem do mata-mata", () => {
   it("depois do encerramento, a chave provisória deixa de existir e as classificações dos grupos continuam", () => {
     const antes = jogarTodosOsGrupos(iniciado(6));
     const estado = estadoDe(encerrarFaseDeGrupos(antes));
-    expect(chaveProvisoria(antes)).toHaveLength(2);
+    expect(chaveProvisoria(antes)[0]!.partidas).toHaveLength(2);
     expect(chaveProvisoria(estado)).toEqual([]);
     expect(gruposDoTorneio(estado)).toEqual(gruposDoTorneio(antes));
   });

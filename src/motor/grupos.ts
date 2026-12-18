@@ -1,8 +1,10 @@
 // Parte interna do motor: a fase de grupos do formato grupos e mata-mata.
 // Não é importada fora do motor: tudo passa pela entrada pública, torneio.ts.
 // Só importa tipos de torneio.ts; o que precisa do resto do motor (geração de
-// rodadas, classificação) recebe como parâmetro, para não criar dependência circular.
+// rodadas, classificação) recebe como parâmetro, para não criar dependência circular;
+// da montagem do mata-mata (mata-mata.ts) reaproveita a chave, para a chave provisória.
 
+import { fasesDe, montarChave } from "./mata-mata";
 import type { DesempateDoGrupo, LinhaClassificacao, Participante, Partida, Rodada } from "./torneio";
 
 /** Um grupo sorteado ao iniciar: a letra que o identifica e seus participantes (ids). */
@@ -159,24 +161,56 @@ export interface VagaDaChave {
   participanteId: string;
 }
 
-/** Um confronto da 1ª fase da chave montada a partir dos grupos. */
-export interface ConfrontoDaChave {
-  primeiro: VagaDaChave;
-  segundo: VagaDaChave;
-}
-
 /**
- * Os confrontos da 1ª fase do mata-mata com os 2 primeiros de cada grupo, na ordem da
- * chave (cruzamento estilo Copa): os dois primeiros confrontos se enfrentam na fase
- * seguinte, e assim por diante; a 1ª metade da lista é uma metade da chave.
+ * As vagas do mata-mata com os 2 primeiros de cada grupo, na ordem da chave (cruzamento
+ * estilo Copa): cada par de vagas consecutivas é uma partida da 1ª fase, e a 1ª metade
+ * da lista é uma metade da chave.
  */
-export function chaveDosGrupos(grupos: readonly GrupoComClassificacao[]): ConfrontoDaChave[] {
-  const vagas = cruzamentoDosGrupos(
+export function vagasDaChaveDosGrupos(grupos: readonly GrupoComClassificacao[]): VagaDaChave[] {
+  return cruzamentoDosGrupos(
     grupos.map((g) =>
       g.classificacao.slice(0, 2).map((l, i): VagaDaChave => ({ grupo: g.letra, posicao: i === 0 ? 1 : 2, participanteId: l.participanteId })),
     ),
   );
-  const confrontos: ConfrontoDaChave[] = [];
-  for (let i = 0; i + 1 < vagas.length; i += 2) confrontos.push({ primeiro: vagas[i]!, segundo: vagas[i + 1]! });
-  return confrontos;
+}
+
+/**
+ * Uma partida da chave provisória: na 1ª fase, as vagas vindas dos grupos; nas seguintes,
+ * vagas null e o número da partida cujo vencedor ocupa cada lado.
+ */
+export interface PartidaDaChaveProvisoria {
+  /** O número da partida, contado fase a fase, como na chave do mata-mata. */
+  numero: number;
+  primeiro: VagaDaChave | null;
+  segundo: VagaDaChave | null;
+  /** O número da partida cujo vencedor ocupa este lado; null na 1ª fase. */
+  origemDoPrimeiro: number | null;
+  origemDoSegundo: number | null;
+}
+
+/** Uma fase da chave provisória, com o mesmo nome que terá no mata-mata. */
+export interface FaseDaChaveProvisoria {
+  nome: string;
+  partidas: PartidaDaChaveProvisoria[];
+}
+
+/**
+ * A chave provisória: o mata-mata que seria montado com as vagas dadas (já na ordem da
+ * chave), com as fases nomeadas e as partidas numeradas como na chave de verdade.
+ */
+export function fasesDaChaveProvisoria(vagas: readonly VagaDaChave[]): FaseDaChaveProvisoria[] {
+  if (vagas.length === 0) return [];
+  const porId = new Map(vagas.map((v) => [v.participanteId, v]));
+  const vagaDe = (id: string | null) => (id === null ? null : porId.get(id) ?? null);
+  // A montagem do mata-mata, sem placares: só a 1ª fase tem participantes definidos.
+  return fasesDe(montarChave(vagas.map((v) => v.participanteId))).map((fase) => ({
+    nome: fase.nome,
+    partidas: fase.partidas.map((p) => ({
+      numero: p.numero,
+      primeiro: vagaDe(p.primeiro),
+      segundo: vagaDe(p.segundo),
+      origemDoPrimeiro: p.origemDoPrimeiro,
+      origemDoSegundo: p.origemDoSegundo,
+    })),
+  }));
 }
