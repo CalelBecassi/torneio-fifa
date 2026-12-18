@@ -23,11 +23,14 @@ import {
   participantes,
   rodadas,
   situacaoDoDesempate,
+  sortearDesempate,
+  sorteioDoDesempate,
   removerParticipante,
   renomearParticipante,
   tituloDoTorneio,
   type EscolhaDeDesempate,
   type EstadoTorneio,
+  type FaseDoMataMata,
   type Modalidade,
   type Participante,
   type Placar,
@@ -274,6 +277,14 @@ async function aoEscolherDesempate(escolha: EscolhaDeDesempate): Promise<void> {
       : "Dividir o 1º lugar entre os empatados?\n\nA escolha não poderá ser trocada depois.";
   if (!window.confirm(pergunta)) return;
   await alterarTorneio((estado) => escolherDesempate(estado, escolha), {}, undefined, "erroDesempate");
+}
+
+async function aoSortearDesempate(): Promise<void> {
+  const confirmou = window.confirm(
+    "Fazer o sorteio de desempate?\n\nO sorteio monta o mata-mata entre os empatados e não poderá ser refeito.",
+  );
+  if (!confirmou) return;
+  await alterarTorneio((estado) => sortearDesempate(estado, Math.random), {}, undefined, "erroDesempate");
 }
 
 function abrirPlacarDoDesempate(partidaId: string): void {
@@ -593,11 +604,33 @@ function secaoDesempate(estado: EstadoTorneio): HTMLElement | null {
 
   if (situacao.tipo === "aguardando-sorteio") {
     secao.append(
-      el("p", {}, "Partida de desempate escolhida. O sorteio do mata-mata entre os empatados ainda não está disponível."),
+      el(
+        "p",
+        {},
+        "Partida de desempate escolhida. Um sorteio de desempate monta o mata-mata entre os empatados: quem ficar sem par espera na fase seguinte.",
+      ),
     );
+    if (organizador) {
+      const sortear = el("button", { class: "botao", type: "button", disabled: tela.enviando }, "Sortear");
+      sortear.addEventListener("click", () => void aoSortearDesempate());
+      secao.append(el("div", { class: "acoes" }, sortear));
+    } else {
+      secao.append(el("p", {}, "O organizador vai fazer o sorteio."));
+    }
   }
 
-  if ((situacao.tipo === "em-disputa" || situacao.tipo === "resolvido") && situacao.partidas.length > 0) {
+  const sorteio = sorteioDoDesempate(estado);
+  if (sorteio) {
+    secao.append(
+      el(
+        "p",
+        { class: "resultado-sorteio" },
+        "Sorteio de desempate: ",
+        el("strong", {}, sorteio.ordem.map((id) => nomeDoParticipante(estado, id)).join(", ")),
+      ),
+      ...sorteio.fases.map((fase) => faseDoMataMata(estado, fase, organizador)),
+    );
+  } else if ((situacao.tipo === "em-disputa" || situacao.tipo === "resolvido") && situacao.partidas.length > 0) {
     secao.append(
       el("ul", { class: "partidas" }, ...situacao.partidas.map((p) => linhaPartidaDeDesempate(estado, p, organizador))),
     );
@@ -619,6 +652,25 @@ function secaoDesempate(estado: EstadoTorneio): HTMLElement | null {
     secao.append(el("p", { class: "erro", role: "alert" }, tela.erroDesempate));
   }
   return secao;
+}
+
+/** Uma fase do mata-mata do sorteio: título, partidas e quem espera na seguinte. */
+function faseDoMataMata(estado: EstadoTorneio, fase: FaseDoMataMata, organizador: boolean): HTMLElement {
+  const final = fase.partidas.length === 1 && fase.espera === null;
+  const titulo = final ? "Final" : fase.partidas.length === 2 && fase.espera === null ? "Semifinais" : `Fase ${fase.numero}`;
+  return el(
+    "div",
+    { class: "fase-mata-mata" },
+    el("h3", {}, titulo),
+    el("ul", { class: "partidas" }, ...fase.partidas.map((p) => linhaPartidaDeDesempate(estado, p, organizador))),
+    fase.espera &&
+      el(
+        "p",
+        { class: "folga" },
+        "Sem par, espera na fase seguinte: ",
+        el("strong", {}, nomeDoParticipante(estado, fase.espera)),
+      ),
+  );
 }
 
 /** "2 (4) × (3) 2" com pênaltis, "2 × 1" sem. */

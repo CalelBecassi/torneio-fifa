@@ -370,7 +370,8 @@ body {
   font-size: 0.85rem;
 }
 
-.rodada h3 {
+.rodada h3,
+.fase-mata-mata h3 {
   margin: 0 0 8px;
   font-size: 0.8rem;
   font-weight: 700;
@@ -624,6 +625,10 @@ body {
 .partida.penaltis {
   border-top: none;
   font-size: 0.85rem;
+}
+
+.desempate .folga {
+  margin-top: 8px;
 }
 
 .resultado-desempate {

@@ -98,6 +98,11 @@ export interface DesempatePrimeiroLugar {
   empatados: string[];
   /** As partidas de desempate, na ordem em que devem ser jogadas. Vazia com posição dividida. */
   partidas: PartidaDeDesempate[];
+  /**
+   * Resultado do sorteio de desempate (3 ou mais empatados): os ids na ordem sorteada.
+   * Guardado e nunca recalculado; null sem sorteio.
+   */
+  sorteio: string[] | null;
 }
 
 /** A situação do 1º lugar, derivada do estado. */
@@ -135,6 +140,7 @@ export type CodigoDeErro =
   | "sem-desempate-pendente"
   | "penaltis-obrigatorios"
   | "penaltis-empatados"
+  | "sem-sorteio-pendente"
   | "nao-pode-encerrar"
   | "torneio-encerrado"
   | "torneio-nao-encerrado";
@@ -230,7 +236,8 @@ export function lerEstado(guardado: unknown): EstadoTorneio {
       partidas: rodada.partidas.map((partida) => ({ ...partida, placar: partida.placar ?? null, wo: partida.wo ?? null })),
     })),
     // Torneios guardados antes do desempate do 1º lugar não têm o campo.
-    desempate: bruto.desempate ?? null,
+    // Desempates guardados antes do sorteio de desempate não têm o resultado do sorteio.
+    desempate: bruto.desempate ? { ...bruto.desempate, sorteio: bruto.desempate.sorteio ?? null } : null,
   };
 }
 
@@ -519,7 +526,9 @@ export function situacaoDoDesempate(estado: EstadoTorneio): SituacaoDoDesempate 
   const { partidas } = desempate;
   if (partidas.length === 0) return { tipo: "aguardando-sorteio", empatados };
   const vencedores = partidas.map(vencedorDoDesempate);
-  if (vencedores.some((v) => v === null)) return { tipo: "em-disputa", empatados, partidas };
+  // Cada partida elimina um: com n empatados, o desempate termina depois de n - 1 partidas.
+  const completo = partidas.length === empatados.length - 1;
+  if (!completo || vencedores.some((v) => v === null)) return { tipo: "em-disputa", empatados, partidas };
   // A última partida é a que decide o título (a final, num mata-mata).
   const campeao = vencedores[vencedores.length - 1]!;
   return { tipo: "resolvido", escolha: "partida-de-desempate", empatados, campeoes: [campeao], partidas };
@@ -556,8 +565,73 @@ export const escolherDesempate = alteracao(function escolherDesempate(estado: Es
     escolha === "partida-de-desempate" && empatados.length === 2
       ? [{ id: "d1", primeiro: empatados[0]!, segundo: empatados[1]!, placar: null, penaltis: null }]
       : [];
-  return sucesso({ ...estado, desempate: { escolha, empatados, partidas } });
+  return sucesso({ ...estado, desempate: { escolha, empatados, partidas, sorteio: null } });
 });
+
+/**
+ * O sorteio de desempate: com 3 ou mais empatados e a partida de desempate escolhida,
+ * sorteia a ordem dos empatados e monta o mata-mata. O resultado fica guardado.
+ */
+export const sortearDesempate = alteracao(function sortearDesempate(estado: EstadoTorneio, aleatorio: Aleatorio): Resultado {
+  const situacao = situacaoDoDesempate(estado);
+  if (situacao.tipo !== "aguardando-sorteio" || !estado.desempate) {
+    return falha("sem-sorteio-pendente", "Não há sorteio de desempate a fazer.");
+  }
+  const sorteio = embaralhar(situacao.empatados, aleatorio);
+  return sucesso({ ...estado, desempate: { ...estado.desempate, sorteio, partidas: montarMataMata(sorteio, []) } });
+});
+
+/**
+ * As partidas do mata-mata, a partir da ordem sorteada e das partidas já guardadas.
+ * Em cada fase, os participantes se enfrentam aos pares, na ordem; quem sobra sem par
+ * espera e entra primeiro na fase seguinte. Uma fase só é montada quando a anterior
+ * terminou. Partidas cujos participantes mudaram (placar corrigido) voltam sem placar.
+ */
+function montarMataMata(sorteio: readonly string[], guardadas: readonly PartidaDeDesempate[]): PartidaDeDesempate[] {
+  return fasesDoMataMata(sorteio, guardadas).flatMap((f) => f.partidas);
+}
+
+function fasesDoMataMata(sorteio: readonly string[], guardadas: readonly PartidaDeDesempate[]): FaseDoMataMata[] {
+  const fases: FaseDoMataMata[] = [];
+  let montadas = 0;
+  let vivos = [...sorteio];
+  while (vivos.length >= 2) {
+    const partidas: PartidaDeDesempate[] = [];
+    for (let i = 0; i + 1 < vivos.length; i += 2) {
+      const id = `d${montadas + partidas.length + 1}`;
+      const [primeiro, segundo] = [vivos[i]!, vivos[i + 1]!];
+      const anterior = guardadas.find((p) => p.id === id);
+      const mesma = anterior && anterior.primeiro === primeiro && anterior.segundo === segundo;
+      partidas.push(mesma ? anterior : { id, primeiro, segundo, placar: null, penaltis: null });
+    }
+    const espera = vivos.length % 2 === 1 ? vivos[vivos.length - 1]! : null;
+    fases.push({ numero: fases.length + 1, partidas, espera });
+    montadas += partidas.length;
+    const vencedores = partidas.map(vencedorDoDesempate);
+    if (vencedores.some((v) => v === null)) break;
+    vivos = [...(espera ? [espera] : []), ...(vencedores as string[])];
+  }
+  return fases;
+}
+
+/** Uma fase do mata-mata do sorteio de desempate. */
+export interface FaseDoMataMata {
+  numero: number;
+  partidas: PartidaDeDesempate[];
+  /** Quem ficou sem par nesta fase e espera na seguinte; null se ninguém. */
+  espera: string | null;
+}
+
+/**
+ * O resultado do sorteio de desempate, para mostrar na página: a ordem sorteada e as
+ * fases do mata-mata já montadas. null se não houve sorteio (ou ele deixou de valer).
+ */
+export function sorteioDoDesempate(estado: EstadoTorneio): { ordem: string[]; fases: FaseDoMataMata[] } | null {
+  const situacao = situacaoDoDesempate(estado);
+  const sorteio = estado.desempate?.sorteio;
+  if (!sorteio || (situacao.tipo !== "em-disputa" && situacao.tipo !== "resolvido")) return null;
+  return { ordem: [...sorteio], fases: fasesDoMataMata(sorteio, situacao.partidas) };
+}
 
 /**
  * Lança ou corrige o placar de uma partida de desempate. Se o placar empatar, os
@@ -590,14 +664,13 @@ export const lancarPlacarDoDesempate = alteracao(function lancarPlacarDoDesempat
     return falha("partida-inexistente", "Essa partida de desempate não existe.");
   }
   const placar = { primeiro: golsPrimeiro, segundo: golsSegundo };
+  const partidas = desempate.partidas.map((p) =>
+    p.id === partidaId ? { ...p, placar, penaltis: empatou ? { ...penaltis! } : null } : p,
+  );
+  // No mata-mata do sorteio, o vencedor avança: monta a fase seguinte ou corrige as já montadas.
   return sucesso({
     ...estado,
-    desempate: {
-      ...desempate,
-      partidas: desempate.partidas.map((p) =>
-        p.id === partidaId ? { ...p, placar, penaltis: empatou ? { ...penaltis! } : null } : p,
-      ),
-    },
+    desempate: { ...desempate, partidas: desempate.sorteio ? montarMataMata(desempate.sorteio, partidas) : partidas },
   });
 });
 
