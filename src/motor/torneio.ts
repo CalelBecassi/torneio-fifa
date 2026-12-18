@@ -3,10 +3,12 @@
 
 import {
   MINIMO_POR_GRUPO,
+  chaveDosGrupos,
   distribuirEmGrupos,
   gerarRodadasDosGrupos,
   gruposComClassificacao,
   rodadasComFolgas,
+  type ConfrontoDaChave,
   type Grupo,
   type GrupoComClassificacao,
   type RodadaDosGrupos,
@@ -22,7 +24,8 @@ import {
 } from "./mata-mata";
 
 
-export type { FolgaDeGrupo, Grupo, GrupoComClassificacao, PartidaDeGrupo, RodadaDosGrupos } from "./grupos";
+export { cruzamentoDosGrupos } from "./grupos";
+export type { ConfrontoDaChave, FolgaDeGrupo, Grupo, GrupoComClassificacao, PartidaDeGrupo, RodadaDosGrupos, VagaDaChave } from "./grupos";
 
 export type { ChaveDoMataMata, FaseDaChave, PartidaDaChave } from "./mata-mata";
 
@@ -561,6 +564,17 @@ export function gruposDoTorneio(estado: EstadoTorneio): GrupoComClassificacao[] 
  */
 export function rodadasDosGrupos(estado: EstadoTorneio): RodadaDosGrupos[] {
   return rodadasComFolgas(estado.grupos, estado.rodadas);
+}
+
+/**
+ * A chave provisória: os confrontos da 1ª fase do mata-mata com quem estaria
+ * classificado se a fase de grupos acabasse agora (os 2 primeiros de cada grupo na
+ * classificação atual), no cruzamento estilo Copa e na ordem da chave. Vazia fora dos
+ * grupos e mata-mata e antes de iniciar.
+ */
+export function chaveProvisoria(estado: EstadoTorneio): ConfrontoDaChave[] {
+  if (estado.formato !== "grupos-e-mata-mata" || estado.grupos.length === 0) return [];
+  return chaveDosGrupos(gruposDoTorneio(estado));
 }
 
 /** Todas as partidas do torneio, de todas as rodadas, na ordem das rodadas. */
