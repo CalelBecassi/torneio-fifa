@@ -47,6 +47,9 @@ export interface Rodada {
   folga: string | null;
 }
 
+/** turno-unico: cada par se enfrenta uma vez. turno-e-returno: cada par se enfrenta duas vezes. */
+export type Modalidade = "turno-unico" | "turno-e-returno";
+
 /** inscricoes: a lista de participantes ainda pode mudar. em-andamento: as rodadas foram geradas. */
 export type Fase = "inscricoes" | "em-andamento";
 
@@ -55,6 +58,7 @@ export interface EstadoTorneio {
   /** Versão do formato do estado, para migrações futuras. */
   versao: 1;
   nome: string;
+  modalidade: Modalidade;
   fase: Fase;
   participantes: Participante[];
   /** Número usado para gerar o id do próximo participante. */
@@ -97,12 +101,13 @@ function sucesso(estado: EstadoTorneio): Resultado {
 // ── Torneio ──────────────────────────────────────────────────────────────
 
 /** Cria um torneio novo. O nome é obrigatório e espaços nas pontas são removidos. */
-export function criarTorneio(nome: string): Resultado {
+export function criarTorneio(nome: string, modalidade: Modalidade = "turno-unico"): Resultado {
   const nomeLimpo = nome.trim();
   if (nomeLimpo === "") return falha("nome-obrigatorio", "Dê um nome ao torneio.");
   return sucesso({
     versao: 1,
     nome: nomeLimpo,
+    modalidade,
     fase: "inscricoes",
     participantes: [],
     proximoIdParticipante: 1,
@@ -121,6 +126,8 @@ export function lerEstado(guardado: unknown): EstadoTorneio {
   return {
     versao: 1,
     nome: String(bruto.nome ?? ""),
+    // Torneios criados antes da escolha de modalidade eram todos de turno único.
+    modalidade: bruto.modalidade === "turno-e-returno" ? "turno-e-returno" : "turno-unico",
     fase: bruto.fase === "em-andamento" ? "em-andamento" : "inscricoes",
     participantes,
     proximoIdParticipante: Math.max(bruto.proximoIdParticipante ?? 1, maiorId + 1),
@@ -130,6 +137,10 @@ export function lerEstado(guardado: unknown): EstadoTorneio {
       partidas: rodada.partidas.map((partida) => ({ ...partida, placar: partida.placar ?? null, wo: partida.wo ?? null })),
     })),
   };
+}
+
+export function modalidadeDoTorneio(estado: EstadoTorneio): Modalidade {
+  return estado.modalidade;
 }
 
 export function faseDoTorneio(estado: EstadoTorneio): Fase {
@@ -179,6 +190,26 @@ function gerarTurno(ids: readonly string[]): Rodada[] {
 }
 
 /**
+ * O segundo turno: repete os confrontos do primeiro, na mesma ordem, depois dele.
+ * Os lados se invertem, para quem apareceu primeiro aparecer em segundo.
+ */
+function gerarReturno(turno: readonly Rodada[]): Rodada[] {
+  return turno.map((rodada) => {
+    const numero = rodada.numero + turno.length;
+    return {
+      numero,
+      folga: rodada.folga,
+      partidas: rodada.partidas.map((partida, i) => ({
+        id: `r${numero}-${i + 1}`,
+        primeiro: partida.segundo,
+        segundo: partida.primeiro,
+        placar: null,
+      })),
+    };
+  });
+}
+
+/**
  * Inicia o torneio: sorteia a ordem dos confrontos, gera as rodadas e trava a lista
  * de participantes. Precisa de pelo menos 2 participantes.
  */
@@ -191,7 +222,9 @@ export function iniciarTorneio(estado: EstadoTorneio, aleatorio: Aleatorio): Res
     estado.participantes.map((p) => p.id),
     aleatorio,
   );
-  return sucesso({ ...estado, fase: "em-andamento", rodadas: gerarTurno(sorteados) });
+  const turno = gerarTurno(sorteados);
+  const geradas = estado.modalidade === "turno-e-returno" ? [...turno, ...gerarReturno(turno)] : turno;
+  return sucesso({ ...estado, fase: "em-andamento", rodadas: geradas });
 }
 
 export function rodadas(estado: EstadoTorneio): readonly Rodada[] {
@@ -305,13 +338,55 @@ export function apagarPlacar(estado: EstadoTorneio, partidaId: string): Resultad
 const PONTOS_VITORIA = 3;
 const PONTOS_EMPATE = 1;
 
+type Estatisticas = Omit<LinhaClassificacao, "posicao" | "participanteId" | "nome">;
+
+/** Pontos, vitórias, saldo e gols marcados, nessa ordem; negativo se `a` fica na frente. */
+function compararPorCriterios(a: Estatisticas, b: Estatisticas): number {
+  return b.pontos - a.pontos || b.vitorias - a.vitorias || b.saldo - a.saldo || b.golsPro - a.golsPro;
+}
+
 /**
  * A classificação atual, com todos os participantes desde o início.
- * Ordenada por pontos; com pontos iguais, ficam na mesma posição, na ordem de cadastro.
+ * Ordem: pontos, vitórias, saldo de gols, gols marcados e confronto direto (uma
+ * mini-classificação, pelos mesmos critérios, só com as partidas entre os empatados).
+ * Quem continua empatado em tudo fica na mesma posição (posição dividida), na ordem de cadastro.
  */
 export function classificacao(estado: EstadoTorneio): LinhaClassificacao[] {
+  const partidas = estado.rodadas.flatMap((r) => r.partidas);
+  const linhas = estatisticas(estado.participantes, partidas);
+
+  // sort é estável: empatados mantêm a ordem de cadastro.
+  const ordenadas = [...linhas.values()].sort(compararPorCriterios);
+  const resultado: LinhaClassificacao[] = [];
+  for (let inicio = 0; inicio < ordenadas.length; ) {
+    let fim = inicio + 1;
+    while (fim < ordenadas.length && compararPorCriterios(ordenadas[inicio]!, ordenadas[fim]!) === 0) fim++;
+    const empatados = ordenadas.slice(inicio, fim);
+    const ids = new Set(empatados.map((l) => l.participanteId));
+    const confronto = estatisticas(
+      empatados.map((l) => ({ id: l.participanteId, nome: l.nome })),
+      partidas.filter((p) => ids.has(p.primeiro) && ids.has(p.segundo)),
+    );
+    const doConfronto = (l: LinhaClassificacao) => confronto.get(l.participanteId)!;
+    const compararConfronto = (a: LinhaClassificacao, b: LinhaClassificacao) =>
+      compararPorCriterios(doConfronto(a), doConfronto(b));
+    const grupo = [...empatados].sort(compararConfronto);
+    for (const linha of grupo) {
+      linha.posicao = 1 + inicio + grupo.filter((outra) => compararConfronto(outra, linha) < 0).length;
+    }
+    resultado.push(...grupo);
+    inicio = fim;
+  }
+  return resultado;
+}
+
+/** Estatísticas de cada participante, contando só as partidas dadas que já têm placar. */
+function estatisticas(
+  participantes: readonly Participante[],
+  partidas: readonly Partida[],
+): Map<string, LinhaClassificacao> {
   const linhas = new Map<string, LinhaClassificacao>(
-    estado.participantes.map((p) => [
+    participantes.map((p) => [
       p.id,
       {
         posicao: 0,
@@ -347,20 +422,12 @@ export function classificacao(estado: EstadoTorneio): LinhaClassificacao[] {
     }
   };
 
-  for (const rodada of estado.rodadas) {
-    for (const partida of rodada.partidas) {
-      if (!partida.placar) continue;
-      registrar(partida.primeiro, partida.placar.primeiro, partida.placar.segundo);
-      registrar(partida.segundo, partida.placar.segundo, partida.placar.primeiro);
-    }
+  for (const partida of partidas) {
+    if (!partida.placar) continue;
+    registrar(partida.primeiro, partida.placar.primeiro, partida.placar.segundo);
+    registrar(partida.segundo, partida.placar.segundo, partida.placar.primeiro);
   }
-
-  // sort é estável: com pontos iguais, mantém a ordem de cadastro.
-  const ordenadas = [...linhas.values()].sort((a, b) => b.pontos - a.pontos);
-  for (const linha of ordenadas) {
-    linha.posicao = 1 + ordenadas.filter((outra) => outra.pontos > linha.pontos).length;
-  }
-  return ordenadas;
+  return linhas;
 }
 
 /** O nome atual de um participante, a partir do id usado nas partidas. */
