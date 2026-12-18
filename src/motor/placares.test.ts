@@ -25,7 +25,7 @@ function inscrito(...nomes: string[]): EstadoTorneio {
   return estado;
 }
 
-/** Torneio iniciado sem sorteio (aleatório sempre 0), para os confrontos serem previsíveis. */
+/** Torneio iniciado sem sorteio (aleatório sempre 0), para as partidas serem previsíveis. */
 function iniciado(...nomes: string[]): EstadoTorneio {
   return estadoDe(iniciarTorneio(inscrito(...nomes), () => 0));
 }

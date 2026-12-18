@@ -301,7 +301,7 @@ describe("perda de validade e vários grupos", () => {
 });
 
 describe("desempate e chave provisória", () => {
-  it("a chave provisória usa o resultado da partida de desempate do grupo", () => {
+  it("a chave provisória usa o vencedor da partida de desempate do grupo", () => {
     let estado = empateNo2(iniciado(6));
     const [, b, c] = membros(estado, 0) as [string, string, string];
     estado = venceDesempate(estado, partidasDe(desempatesDoGrupo(estado, "A")[0]!)[0]!, c);

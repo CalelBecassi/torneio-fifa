@@ -11,7 +11,7 @@ import {
   novoDesempate,
   situacaoNaPosicao,
   validarPlacarDoDesempate,
-  type FaseDoMataMata,
+  type FaseDoSorteioDeDesempate,
 } from "./desempate";
 import {
   MINIMO_POR_GRUPO,
@@ -36,7 +36,7 @@ import {
   comDecisaoDoTerceiro,
   comPlacar,
   comWO,
-  semResultado,
+  semPlacar,
   semWO,
   fasesDe,
   montarChave,
@@ -52,7 +52,7 @@ import {
 import { GOLS_INVALIDOS, golsValidos, placarPadraoDoWO, validarPlacarDoWO } from "./placar";
 
 export { desempateEmAndamentoOuResolvido } from "./desempate";
-export type { FaseDoMataMata } from "./desempate";
+export type { FaseDoSorteioDeDesempate } from "./desempate";
 export { cruzamentoDosGrupos } from "./grupos";
 export { placarPadraoDoWO } from "./placar";
 export type {
@@ -82,7 +82,7 @@ export interface Placar {
   segundo: number;
 }
 
-/** Um confronto entre dois participantes (ids). A ordem dos dois só serve para exibição. */
+/** Uma partida entre dois participantes (ids). A ordem dos dois só serve para exibição. */
 export interface Partida {
   id: string;
   primeiro: string;
@@ -173,7 +173,7 @@ export interface EstadoTorneio {
   desempatesDosGrupos: DesempateDeGrupo[];
   /**
    * No mata-mata, a chave sorteada ao iniciar; nos grupos e mata-mata, a montada ao encerrar a
-   * fase de grupos (null enquanto ela não foi encerrada). Com os resultados; nunca refeita.
+   * fase de grupos (null enquanto ela não foi encerrada). Com os placares; nunca refeita.
    */
   chave: ChaveDoMataMata | null;
 }
@@ -544,7 +544,7 @@ function gerarTurno(ids: readonly string[]): Rodada[] {
 }
 
 /**
- * O segundo turno: repete os confrontos do primeiro, na mesma ordem, depois dele.
+ * O segundo turno: repete as partidas do primeiro, na mesma ordem, depois dele.
  * Os lados se invertem, para quem apareceu primeiro aparecer em segundo.
  */
 function gerarReturno(turno: readonly Rodada[]): Rodada[] {
@@ -582,7 +582,7 @@ function mensagemDoMinimo(estado: EstadoTorneio, minimo: number): string {
 }
 
 /**
- * Inicia o torneio: sorteia a ordem dos confrontos, gera as rodadas e trava a lista
+ * Inicia o torneio: sorteia a ordem das partidas, gera as rodadas e trava a lista
  * de participantes. Precisa de pelo menos 2 participantes.
  */
 export const iniciarTorneio = alteracao(function iniciarTorneio(estado: EstadoTorneio, aleatorio: Aleatorio): Resultado {
@@ -693,7 +693,7 @@ export const desmarcarWODoMataMata = alteracao(function desmarcarWODoMataMata(es
  * partida seguinte, o que só é aceito enquanto aquela ainda não tem placar.
  */
 export const apagarPlacarDoMataMata = alteracao(function apagarPlacarDoMataMata(estado: EstadoTorneio, partidaId: string): Resultado {
-  return alterarChave(estado, (chave) => semResultado(chave, partidaId));
+  return alterarChave(estado, (chave) => semPlacar(chave, partidaId));
 });
 
 export function rodadas(estado: EstadoTorneio): readonly Rodada[] {
@@ -1005,7 +1005,7 @@ export const sortearDesempate = alteracao(function sortearDesempate(estado: Esta
  * O resultado do sorteio de desempate, para mostrar na página: a ordem sorteada e as
  * fases do mata-mata já montadas. null se não houve sorteio (ou ele deixou de valer).
  */
-export function sorteioDoDesempate(estado: EstadoTorneio): { ordem: string[]; fases: FaseDoMataMata[] } | null {
+export function sorteioDoDesempate(estado: EstadoTorneio): { ordem: string[]; fases: FaseDoSorteioDeDesempate[] } | null {
   const situacao = situacaoDoDesempate(estado);
   const sorteio = estado.desempate?.sorteio;
   if (!sorteio || !desempateEmAndamentoOuResolvido(situacao)) return null;

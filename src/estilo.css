@@ -631,7 +631,7 @@ body {
   margin-top: 8px;
 }
 
-.resultado-desempate {
+.desempate-decidido {
   font-weight: 700;
   color: var(--destaque);
 }
@@ -766,7 +766,7 @@ body {
 
 /* ── Mata-mata ────────────────────────────────────────────────────────── */
 
-.numero-jogo {
+.numero-partida {
   display: block;
   padding-top: 6px;
   font-size: 0.7rem;

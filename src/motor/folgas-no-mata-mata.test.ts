@@ -32,8 +32,8 @@ function quemEstaNaPrimeiraFase(fase: FaseDaChave): (string | null)[] {
   return [...fase.partidas.flatMap((p) => [p.primeiro, p.segundo]), ...fase.folgas];
 }
 
-/** Uma partida da 2ª fase entre dois participantes de folga (nenhum lado vem de um jogo da 1ª). */
-function confrontosEntreFolgas(fases: FaseDaChave[]): number {
+/** Uma partida da 2ª fase entre dois participantes de folga (nenhum lado vem de uma partida da 1ª). */
+function partidasEntreFolgas(fases: FaseDaChave[]): number {
   return fases[1]!.partidas.filter((p) => p.origemDoPrimeiro === null && p.origemDoSegundo === null).length;
 }
 
@@ -65,7 +65,7 @@ describe("folgas no mata-mata", () => {
   it.each([6, 7, 12, 13])("com %i participantes, nenhum participante de folga enfrenta outro na 2ª fase", (quantos) => {
     for (const aleatorio of [() => 0, () => 0.5, () => 0.99]) {
       const fases = fasesDaChave(iniciado(quantos, aleatorio));
-      expect(confrontosEntreFolgas(fases)).toBe(0);
+      expect(partidasEntreFolgas(fases)).toBe(0);
       const folgas = new Set(fases[0]!.folgas);
       for (const partida of fases[1]!.partidas) {
         const deFolga = [partida.primeiro, partida.segundo].filter((id) => id !== null && folgas.has(id));
@@ -74,10 +74,10 @@ describe("folgas no mata-mata", () => {
     }
   });
 
-  it("com 5 participantes, só um confronto da 2ª fase junta dois de folga; o outro de folga enfrenta o vencedor do único jogo", () => {
+  it("com 5 participantes, só uma partida da 2ª fase junta dois de folga; o outro de folga enfrenta o vencedor da única partida", () => {
     const fases = fasesDaChave(iniciado(5));
 
-    expect(confrontosEntreFolgas(fases)).toBe(1);
+    expect(partidasEntreFolgas(fases)).toBe(1);
     const comJogo = fases[1]!.partidas.find((p) => p.origemDoPrimeiro !== null || p.origemDoSegundo !== null)!;
     expect([comJogo.origemDoPrimeiro, comJogo.origemDoSegundo]).toContain(1);
   });

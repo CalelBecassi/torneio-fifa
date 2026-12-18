@@ -157,8 +157,8 @@ export function fasesDoMataMata(
   sorteio: readonly string[],
   guardadas: readonly PartidaDeDesempate[],
   prefixo = "",
-): FaseDoMataMata[] {
-  const fases: FaseDoMataMata[] = [];
+): FaseDoSorteioDeDesempate[] {
+  const fases: FaseDoSorteioDeDesempate[] = [];
   let montadas = 0;
   let vivos = [...sorteio];
   while (vivos.length >= 2) {
@@ -181,7 +181,7 @@ export function fasesDoMataMata(
 }
 
 /** Uma fase do mata-mata do sorteio de desempate. */
-export interface FaseDoMataMata {
+export interface FaseDoSorteioDeDesempate {
   numero: number;
   partidas: PartidaDeDesempate[];
   /** Quem ficou sem par nesta fase e espera na seguinte; null se ninguém. */

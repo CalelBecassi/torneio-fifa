@@ -13,7 +13,7 @@ import {
   fasesDoMataMata,
   novoDesempate,
   situacaoNaPosicao,
-  type FaseDoMataMata,
+  type FaseDoSorteioDeDesempate,
 } from "./desempate";
 import { fasesDe, montarChave } from "./mata-mata";
 import type {
@@ -156,7 +156,7 @@ export function gruposComClassificacao(
 /**
  * O cruzamento fixo estilo Copa: recebe, por grupo (na ordem das letras), a lista
  * ordenada de classificados e devolve a ordem da chave do mata-mata. Cada par de itens
- * consecutivos é um confronto da 1ª fase, e cada metade da lista é uma metade da chave.
+ * consecutivos é uma partida da 1ª fase, e cada metade da lista é uma metade da chave.
  * Os grupos se cruzam em pares (A com B, C com D…): a metade de cima recebe 1X×2Y e a
  * de baixo 1Y×2X, de modo que os dois classificados de um grupo ficam em metades opostas
  * e só podem se reencontrar na final. Usa os 2 primeiros de cada grupo.
@@ -253,7 +253,7 @@ export interface DesempateDoGrupo {
   /** Nunca "sem-empate" nem "aguardando-escolha": nos grupos a partida de desempate é obrigatória. */
   situacao: SituacaoDoDesempate;
   /** O sorteio de desempate (3 ou mais empatados), com as fases já montadas; null sem sorteio. */
-  sorteio: { ordem: string[]; fases: FaseDoMataMata[] } | null;
+  sorteio: { ordem: string[]; fases: FaseDoSorteioDeDesempate[] } | null;
 }
 
 /** As posições de um grupo cujo empate precisa ser decidido em campo. */

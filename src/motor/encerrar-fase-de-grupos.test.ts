@@ -129,8 +129,8 @@ describe("encerrar a fase de grupos: bloqueio com desempate pendente", () => {
   });
 });
 
-/** Os confrontos de uma fase do mata-mata, como pares de ids. */
-function confrontos(estado: EstadoTorneio, fase = 0): [string | null, string | null][] {
+/** As partidas de uma fase do mata-mata, como pares de ids. */
+function paresDaFase(estado: EstadoTorneio, fase = 0): [string | null, string | null][] {
   return fasesDaChave(estado)[fase]!.partidas.map((p) => [p.primeiro, p.segundo]);
 }
 
@@ -145,7 +145,7 @@ describe("encerrar a fase de grupos: montagem do mata-mata", () => {
     const [a1, a2] = membros(estado, 0) as [string, string];
     const [b1, b2] = membros(estado, 1) as [string, string];
     expect(fasesDaChave(estado).map((f) => f.nome)).toEqual(["Semifinal", "Final"]);
-    expect(confrontos(estado)).toEqual([
+    expect(paresDaFase(estado)).toEqual([
       [a1, b2],
       [b1, a2],
     ]);
@@ -159,17 +159,17 @@ describe("encerrar a fase de grupos: montagem do mata-mata", () => {
     const [golsPrimeiro, golsSegundo] = partida.primeiro === c ? [3, 1] : [1, 3];
     estado = estadoDe(lancarPlacarDoDesempateDoGrupo(estado, partida.id, golsPrimeiro!, golsSegundo!));
     estado = estadoDe(encerrarFaseDeGrupos(estado));
-    const ids = confrontos(estado).flat();
+    const ids = paresDaFase(estado).flat();
     expect(ids).toContain(c);
     expect(ids).not.toContain(b);
-    expect(confrontos(estado)[1]).toEqual([classificados(estado, 1)[0], c]);
+    expect(paresDaFase(estado)[1]).toEqual([classificados(estado, 1)[0], c]);
   });
 
   it("com 4 grupos, monta as quartas no cruzamento estilo Copa", () => {
     const estado = estadoDe(encerrarFaseDeGrupos(jogarTodosOsGrupos(iniciado(12, 4))));
     const [A, B, C, D] = [0, 1, 2, 3].map((i) => classificados(estado, i)) as [string, string][];
     expect(fasesDaChave(estado)[0]!.nome).toBe("Quartas de final");
-    expect(confrontos(estado)).toEqual([
+    expect(paresDaFase(estado)).toEqual([
       [A![0], B![1]],
       [C![0], D![1]],
       [B![0], A![1]],

@@ -129,10 +129,10 @@ describe.each([2, 3, 4, 5, 6, 7, 8])("rodadas em turno e returno com %i particip
     expect(todasAsRodadas.map((r) => r.numero)).toEqual(Array.from({ length: 2 * rodadasPorTurno }, (_, i) => i + 1));
   });
 
-  it("o segundo turno repete os confrontos do primeiro, na mesma ordem, depois dele", () => {
-    const confrontos = (lista: typeof todasAsRodadas) =>
+  it("o segundo turno repete as partidas do primeiro, na mesma ordem, depois dele", () => {
+    const partidasPorRodada = (lista: typeof todasAsRodadas) =>
       lista.map((r) => ({ pares: r.partidas.map((p) => chaveDoPar(p.primeiro, p.segundo)), folga: r.folga }));
-    expect(confrontos(segundoTurno)).toEqual(confrontos(primeiroTurno));
+    expect(partidasPorRodada(segundoTurno)).toEqual(partidasPorRodada(primeiroTurno));
   });
 
   it("em cada rodada, cada participante joga no máximo uma vez", () => {
@@ -155,7 +155,7 @@ describe.each([2, 3, 4, 5, 6, 7, 8])("rodadas em turno e returno com %i particip
   });
 });
 
-describe("sorteio dos confrontos", () => {
+describe("sorteio das partidas", () => {
   function primeiraRodada(estado: EstadoTorneio): string[] {
     return rodadas(estado)[0]!.partidas.map((p) => chaveDoPar(p.primeiro, p.segundo));
   }
@@ -164,7 +164,7 @@ describe("sorteio dos confrontos", () => {
     expect(rodadas(iniciado(6, 42))).toEqual(rodadas(iniciado(6, 42)));
   });
 
-  it("com fontes diferentes, a ordem dos confrontos muda", () => {
+  it("com fontes diferentes, a ordem das partidas muda", () => {
     const primeiras = new Set([1, 2, 3, 4, 5, 6, 7, 8].map((s) => primeiraRodada(iniciado(6, s)).sort().join(",")));
     expect(primeiras.size).toBeGreaterThan(1);
   });

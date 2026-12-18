@@ -16,7 +16,7 @@ function estadoDe(resultado: Resultado): EstadoTorneio {
   return resultado.estado;
 }
 
-/** Torneio iniciado sem sorteio (aleatório sempre 0), para os confrontos serem previsíveis. */
+/** Torneio iniciado sem sorteio (aleatório sempre 0), para as partidas serem previsíveis. */
 function iniciado(...nomes: string[]): EstadoTorneio {
   let estado = estadoDe(criarTorneio("Torneio"));
   for (const nome of nomes) estado = estadoDe(adicionarParticipante(estado, nome));
@@ -89,7 +89,7 @@ describe("critérios de desempate", () => {
 
   it("empatados em pontos, vitórias, saldo e gols são separados pelo confronto direto", () => {
     let estado = iniciado("Carla", "Ana", "Bruno", "Dani");
-    // Ana e Carla: 3 pontos, 1 vitória, saldo 0, 1 gol cada; Ana venceu o confronto.
+    // Ana e Carla: 3 pontos, 1 vitória, saldo 0, 1 gol cada; Ana venceu a partida entre elas.
     estado = jogar(estado, "Ana", 1, 0, "Carla");
     estado = jogar(estado, "Ana", 0, 1, "Dani");
     estado = jogar(estado, "Carla", 1, 0, "Bruno");
