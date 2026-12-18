@@ -190,3 +190,109 @@ body {
   font-size: 0.9rem;
   color: var(--texto-suave);
 }
+
+.suave {
+  margin: 0;
+  color: var(--texto-suave);
+}
+
+.participantes {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.titulo-secao {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+.contagem {
+  min-width: 28px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--fundo);
+  border: 1px solid var(--borda);
+  font-size: 0.85rem;
+  font-weight: 700;
+  text-align: center;
+  color: var(--destaque);
+}
+
+.lista-participantes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  counter-reset: participante;
+}
+
+.participante {
+  counter-increment: participante;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  border-top: 1px solid var(--borda);
+}
+
+.participante:first-child {
+  border-top: none;
+}
+
+.participante:not(.editando)::before {
+  content: counter(participante);
+  width: 1.6em;
+  color: var(--texto-suave);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.9rem;
+}
+
+.participante .nome {
+  flex: 1;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.acoes-linha {
+  display: flex;
+  gap: 4px;
+}
+
+.acoes-linha .botao-texto {
+  font-size: 0.85rem;
+}
+
+.participante.editando {
+  padding: 8px 0;
+}
+
+.participante.editando form {
+  flex: 1;
+}
+
+.linha-adicionar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.linha-adicionar input {
+  flex: 1 1 180px;
+  min-width: 0;
+  font: inherit;
+  font-size: 1rem;
+  color: var(--texto);
+  background: var(--fundo);
+  border: 1px solid var(--borda);
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+
+.linha-adicionar input:focus {
+  outline: 2px solid var(--destaque);
+  outline-offset: 1px;
+}

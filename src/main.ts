@@ -2,13 +2,24 @@
 
 import "./estilo.css";
 import type { Session } from "@supabase/supabase-js";
-import { criarTorneio, tituloDoTorneio } from "./motor/torneio";
+import {
+  adicionarParticipante,
+  criarTorneio,
+  participantes,
+  removerParticipante,
+  renomearParticipante,
+  tituloDoTorneio,
+  type EstadoTorneio,
+  type Participante,
+  type Resultado,
+} from "./motor/torneio";
 import {
   aoMudarSessao,
   carregarTorneioAtual,
   entrar,
   guardarNovoTorneio,
   sair,
+  salvarTorneio,
   type TorneioGuardado,
 } from "./dados/supabase";
 import { el } from "./tela/el";
@@ -24,6 +35,9 @@ interface Tela {
   enviando: boolean;
   erroLogin: string | null;
   erroCriacao: string | null;
+  /** Participante cujo nome está sendo editado. */
+  editandoId: string | null;
+  erroParticipante: string | null;
 }
 
 const tela: Tela = {
@@ -35,7 +49,20 @@ const tela: Tela = {
   enviando: false,
   erroLogin: null,
   erroCriacao: null,
+  editandoId: null,
+  erroParticipante: null,
 };
+
+/** Campos que devem voltar vazios no próximo desenho (ex.: depois de adicionar). */
+const camposParaLimpar = new Set<string>();
+/** Foca o campo de nome no desenho seguinte à abertura da edição. */
+let focarRenomear = false;
+
+function abrirEdicao(id: string): void {
+  camposParaLimpar.add("renomear"); // o campo começa com o nome atual, não com o digitado antes
+  focarRenomear = true;
+  atualizar({ editandoId: id, erroParticipante: null });
+}
 
 const raiz = document.querySelector<HTMLDivElement>("#app")!;
 
@@ -93,6 +120,42 @@ async function aoCriarTorneio(evento: SubmitEvent): Promise<void> {
   }
 }
 
+/** Aplica uma operação do motor ao torneio atual e salva; erros de regra aparecem na tela. */
+async function alterarTorneio(
+  operacao: (estado: EstadoTorneio) => Resultado,
+  depois: Partial<Tela> = {},
+  campoParaLimpar?: string,
+): Promise<boolean> {
+  if (!tela.torneio || tela.enviando) return false;
+  const resultado = operacao(tela.torneio.estado);
+  if (!resultado.ok) {
+    atualizar({ erroParticipante: resultado.erro.mensagem });
+    return false;
+  }
+  atualizar({ enviando: true, erroParticipante: null });
+  try {
+    await salvarTorneio(tela.torneio.id, resultado.estado);
+    if (campoParaLimpar) camposParaLimpar.add(campoParaLimpar);
+    atualizar({ enviando: false, torneio: { ...tela.torneio, estado: resultado.estado }, ...depois });
+    return true;
+  } catch {
+    atualizar({ enviando: false, erroParticipante: "Não foi possível salvar. Tente de novo." });
+    return false;
+  }
+}
+
+async function aoAdicionarParticipante(evento: SubmitEvent): Promise<void> {
+  evento.preventDefault();
+  const nome = String(new FormData(evento.target as HTMLFormElement).get("novo-participante") ?? "");
+  await alterarTorneio((estado) => adicionarParticipante(estado, nome), {}, "novo-participante");
+}
+
+async function aoRenomearParticipante(evento: SubmitEvent, id: string): Promise<void> {
+  evento.preventDefault();
+  const nome = String(new FormData(evento.target as HTMLFormElement).get("renomear") ?? "");
+  await alterarTorneio((estado) => renomearParticipante(estado, id, nome), { editandoId: null });
+}
+
 async function aoSair(): Promise<void> {
   try {
     await sair();
@@ -113,8 +176,13 @@ function desenhar(): void {
 
   for (const campo of raiz.querySelectorAll<HTMLInputElement>("input[name]")) {
     const valor = digitado.get(campo.name);
-    if (valor !== undefined) campo.value = valor;
+    if (valor !== undefined && !camposParaLimpar.has(campo.name)) campo.value = valor;
     if (campo.name === foco) campo.focus();
+  }
+  camposParaLimpar.clear();
+  if (focarRenomear) {
+    focarRenomear = false;
+    raiz.querySelector<HTMLInputElement>('input[name="renomear"]')?.select();
   }
 }
 
@@ -158,9 +226,91 @@ function conteudo(): HTMLElement {
   if (!tela.torneio) {
     main.append(tela.sessao ? formularioDeCriacao() : vazio("O organizador ainda não criou o torneio."));
   } else {
-    main.append(vazio("Os participantes, as rodadas e a classificação vão aparecer aqui."));
+    main.append(secaoParticipantes(tela.torneio.estado));
   }
   return main;
+}
+
+function secaoParticipantes(estado: EstadoTorneio): HTMLElement {
+  const lista = participantes(estado);
+  const organizador = tela.sessao !== null;
+
+  const secao = el(
+    "section",
+    { class: "cartao participantes" },
+    el(
+      "h2",
+      { class: "titulo-secao" },
+      "Participantes",
+      el("span", { class: "contagem" }, String(lista.length)),
+    ),
+  );
+
+  if (lista.length === 0) {
+    secao.append(
+      el(
+        "p",
+        { class: "suave" },
+        organizador ? "Adicione quem vai jogar o torneio." : "O organizador ainda não cadastrou os participantes.",
+      ),
+    );
+  } else {
+    secao.append(el("ol", { class: "lista-participantes" }, ...lista.map((p) => linhaParticipante(p, organizador))));
+  }
+
+  if (organizador) {
+    const form = el(
+      "form",
+      { class: "linha-adicionar", novalidate: true },
+      el("input", {
+        name: "novo-participante",
+        type: "text",
+        placeholder: "Nome do participante",
+        "aria-label": "Nome do participante",
+        maxlength: "40",
+        autocomplete: "off",
+      }),
+      el("button", { class: "botao", type: "submit", disabled: tela.enviando }, "Adicionar"),
+    );
+    form.addEventListener("submit", (e) => void aoAdicionarParticipante(e));
+    secao.append(form);
+  }
+
+  if (tela.erroParticipante) secao.append(el("p", { class: "erro", role: "alert" }, tela.erroParticipante));
+  return secao;
+}
+
+function linhaParticipante(participante: Participante, organizador: boolean): HTMLElement {
+  if (organizador && tela.editandoId === participante.id) {
+    const form = el(
+      "form",
+      { class: "linha-adicionar", novalidate: true },
+      el("input", {
+        name: "renomear",
+        type: "text",
+        value: participante.nome,
+        "aria-label": `Novo nome para ${participante.nome}`,
+        maxlength: "40",
+        autocomplete: "off",
+      }),
+      el("button", { class: "botao", type: "submit", disabled: tela.enviando }, "Salvar"),
+      botaoTexto("Cancelar", () => atualizar({ editandoId: null, erroParticipante: null })),
+    );
+    form.addEventListener("submit", (e) => void aoRenomearParticipante(e, participante.id));
+    return el("li", { class: "participante editando" }, form);
+  }
+
+  const linha = el("li", { class: "participante" }, el("span", { class: "nome" }, participante.nome));
+  if (organizador) {
+    const remover = botaoTexto("Remover", () =>
+      void alterarTorneio((estado) => removerParticipante(estado, participante.id), { editandoId: null }),
+    );
+    remover.setAttribute("aria-label", `Remover ${participante.nome}`);
+    const renomear = botaoTexto("Renomear", () => abrirEdicao(participante.id));
+    renomear.setAttribute("aria-label", `Renomear ${participante.nome}`);
+    linha.append(el("span", { class: "acoes-linha" }, renomear, remover));
+  }
+  return linha;
 }
 
 function vazio(texto: string): HTMLElement {

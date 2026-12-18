@@ -2,7 +2,7 @@
 // Não contém regras do domínio; essas ficam no motor do torneio.
 
 import { createClient, type Session } from "@supabase/supabase-js";
-import type { EstadoTorneio } from "../motor/torneio";
+import { lerEstado, type EstadoTorneio } from "../motor/torneio";
 
 const url = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const chave = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined;
@@ -29,7 +29,7 @@ export async function carregarTorneioAtual(): Promise<TorneioGuardado | null> {
     .eq("atual", true)
     .maybeSingle();
   if (error) throw error;
-  return data ? { id: data.id as string, estado: data.estado as EstadoTorneio } : null;
+  return data ? { id: data.id as string, estado: lerEstado(data.estado) } : null;
 }
 
 /** Guarda um torneio novo como o atual. */
@@ -40,7 +40,19 @@ export async function guardarNovoTorneio(estado: EstadoTorneio): Promise<Torneio
     .select("id, estado")
     .single();
   if (error) throw error;
-  return { id: data.id as string, estado: data.estado as EstadoTorneio };
+  return { id: data.id as string, estado: lerEstado(data.estado) };
+}
+
+/** Guarda o novo estado de um torneio que já existe. */
+export async function salvarTorneio(id: string, estado: EstadoTorneio): Promise<void> {
+  const { data, error } = await supabase
+    .from("torneios")
+    .update({ estado })
+    .eq("id", id)
+    .select("id");
+  if (error) throw error;
+  // Sem login, as regras de acesso fazem o update não alcançar nenhuma linha.
+  if (!data || data.length === 0) throw new Error("Nada foi salvo: entre como organizador.");
 }
 
 export async function entrar(email: string, senha: string): Promise<void> {
