@@ -607,3 +607,54 @@ body {
     padding-inline: 4px;
   }
 }
+
+/* ── W.O. ─────────────────────────────────────────────────────────────── */
+
+.marca-wo {
+  display: inline-block;
+  margin: 0 6px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--aviso-borda);
+  background: var(--aviso-fundo);
+  color: var(--texto);
+  font-size: 0.7rem;
+  font-weight: 700;
+  vertical-align: middle;
+}
+
+.escolha-wo {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.opcao-wo {
+  min-height: 36px;
+  padding: 6px 12px;
+  font: inherit;
+  font-size: 0.85rem;
+  color: var(--texto-suave);
+  background: var(--fundo);
+  border: 1px solid var(--borda);
+  border-radius: 999px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.opcao-wo[aria-pressed="true"] {
+  color: var(--destaque-texto);
+  background: var(--destaque);
+  border-color: var(--destaque);
+  font-weight: 700;
+}
+
+.opcao-wo:focus-visible {
+  outline: 2px solid var(--destaque);
+  outline-offset: 2px;
+}
+
+.dica-wo {
+  margin: 0;
+  font-size: 0.85rem;
+}
