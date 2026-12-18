@@ -12,6 +12,9 @@ import {
   lancarPlacar,
   lancarPlacarDoDesempateDoGrupo,
   lerEstado,
+  apagarPlacarDoMataMata,
+  marcarWODoMataMata,
+  type PartidaDaChave,
   faseDeGruposEncerrada,
   campeoes,
   encerrarTorneio,
@@ -290,5 +293,21 @@ describe("consulta da fase de grupos encerrada", () => {
     const completo = jogarTodosOsGrupos(iniciado(6));
     expect(faseDeGruposEncerrada(completo)).toBe(false);
     expect(faseDeGruposEncerrada(estadoDe(encerrarFaseDeGrupos(completo)))).toBe(true);
+  });
+});
+
+describe("as partidas do mata-mata depois dos grupos seguem as regras do mata-mata", () => {
+  it("W.O., correção que troca o vencedor com a seguinte jogada e apagar placar", () => {
+    let estado = estadoDe(encerrarFaseDeGrupos(jogarTodosOsGrupos(iniciado(6))));
+    const [semi1, semi2] = fasesDaChave(estado)[0]!.partidas as [PartidaDaChave, PartidaDaChave];
+    estado = estadoDe(marcarWODoMataMata(estado, semi1.id, semi1.segundo!));
+    estado = venceNoMataMata(estado, semi2.id, semi2.primeiro!);
+    const final = fasesDaChave(estado)[1]!.partidas[0]!;
+    expect([final.primeiro, final.segundo]).toEqual([semi1.primeiro, semi2.primeiro]);
+    estado = venceNoMataMata(estado, final.id, final.primeiro!);
+    expect(lancarPlacarDoMataMata(estado, semi2.id, 0, 1)).toMatchObject({ ok: false, erro: { codigo: "partida-seguinte-jogada" } });
+    estado = estadoDe(apagarPlacarDoMataMata(estado, final.id));
+    estado = venceNoMataMata(estado, semi2.id, semi2.segundo!);
+    expect(fasesDaChave(estado)[1]!.partidas[0]!.segundo).toBe(semi2.segundo);
   });
 });
