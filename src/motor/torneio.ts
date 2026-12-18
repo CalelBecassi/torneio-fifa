@@ -231,7 +231,7 @@ export function lerEstado(guardado: unknown): EstadoTorneio {
     versao: 1,
     nome: String(bruto.nome ?? ""),
     // Torneios criados antes da escolha de modalidade eram todos de turno único.
-    modalidade: bruto.modalidade === "turno-e-returno" ? "turno-e-returno" : "turno-unico",
+    modalidade: lerModalidade(bruto.modalidade),
     fase: bruto.fase === "em-andamento" || bruto.fase === "encerrado" ? bruto.fase : "inscricoes",
     participantes,
     proximoIdParticipante: Math.max(bruto.proximoIdParticipante ?? 1, maiorId + 1),
@@ -244,6 +244,11 @@ export function lerEstado(guardado: unknown): EstadoTorneio {
     // Desempates guardados antes do sorteio de desempate não têm o resultado do sorteio.
     desempate: bruto.desempate ? { ...bruto.desempate, sorteio: bruto.desempate.sorteio ?? null } : null,
   };
+}
+
+/** Interpreta a modalidade escolhida (ou guardada): qualquer coisa que não seja turno e returno é turno único. */
+export function lerModalidade(escolhida: unknown): Modalidade {
+  return escolhida === "turno-e-returno" ? "turno-e-returno" : "turno-unico";
 }
 
 export function modalidadeDoTorneio(estado: EstadoTorneio): Modalidade {
@@ -398,9 +403,7 @@ export const lancarPlacar = alteracao(function lancarPlacar(
   golsPrimeiro: number,
   golsSegundo: number,
 ): Resultado {
-  if (!golsValidos(golsPrimeiro) || !golsValidos(golsSegundo)) {
-    return falha("placar-invalido", "Os gols precisam ser números inteiros, de 0 para cima.");
-  }
+  if (!golsValidos(golsPrimeiro) || !golsValidos(golsSegundo)) return { ok: false, erro: GOLS_INVALIDOS };
   return alterarPartida(estado, partidaId, (p) => ({
     ...p,
     placar: { primeiro: golsPrimeiro, segundo: golsSegundo },
@@ -574,6 +577,13 @@ export function situacaoDoDesempate(estado: EstadoTorneio): SituacaoDoDesempate 
   return { tipo: "resolvido", escolha: "partida-de-desempate", empatados, campeoes: [campeao], partidas };
 }
 
+/** O desempate já tem partidas montadas: em disputa ou resolvido (com posição dividida, sem partidas). */
+export function desempateEmAndamentoOuResolvido(
+  situacao: SituacaoDoDesempate,
+): situacao is Extract<SituacaoDoDesempate, { tipo: "em-disputa" | "resolvido" }> {
+  return situacao.tipo === "em-disputa" || situacao.tipo === "resolvido";
+}
+
 /** O vencedor de uma partida de desempate, no placar ou nos pênaltis; null se ainda não foi jogada. */
 function vencedorDoDesempate(partida: PartidaDeDesempate): string | null {
   const decisivo = partida.placar && partida.placar.primeiro === partida.placar.segundo ? partida.penaltis : partida.placar;
@@ -675,7 +685,7 @@ export interface FaseDoMataMata {
 export function sorteioDoDesempate(estado: EstadoTorneio): { ordem: string[]; fases: FaseDoMataMata[] } | null {
   const situacao = situacaoDoDesempate(estado);
   const sorteio = estado.desempate?.sorteio;
-  if (!sorteio || (situacao.tipo !== "em-disputa" && situacao.tipo !== "resolvido")) return null;
+  if (!sorteio || !desempateEmAndamentoOuResolvido(situacao)) return null;
   return { ordem: [...sorteio], fases: fasesDoMataMata(sorteio, situacao.partidas) };
 }
 
@@ -690,9 +700,7 @@ export const lancarPlacarDoDesempate = alteracao(function lancarPlacarDoDesempat
   golsSegundo: number,
   penaltis: Placar | null = null,
 ): Resultado {
-  if (!golsValidos(golsPrimeiro) || !golsValidos(golsSegundo)) {
-    return falha("placar-invalido", "Os gols precisam ser números inteiros, de 0 para cima.");
-  }
+  if (!golsValidos(golsPrimeiro) || !golsValidos(golsSegundo)) return { ok: false, erro: GOLS_INVALIDOS };
   const empatou = golsPrimeiro === golsSegundo;
   if (empatou) {
     if (!penaltis) return falha("penaltis-obrigatorios", "Empate na partida de desempate: lance o placar dos pênaltis.");
@@ -705,8 +713,7 @@ export const lancarPlacarDoDesempate = alteracao(function lancarPlacarDoDesempat
   }
   const situacao = situacaoDoDesempate(estado);
   const desempate = estado.desempate;
-  const emAndamento = situacao.tipo === "em-disputa" || situacao.tipo === "resolvido";
-  if (!desempate || !emAndamento || !desempate.partidas.some((p) => p.id === partidaId)) {
+  if (!desempate || !desempateEmAndamentoOuResolvido(situacao) ||!desempate.partidas.some((p) => p.id === partidaId)) {
     return falha("partida-inexistente", "Essa partida de desempate não existe.");
   }
   const placar = { primeiro: golsPrimeiro, segundo: golsSegundo };
