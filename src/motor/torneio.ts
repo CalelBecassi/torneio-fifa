@@ -31,9 +31,18 @@ import {
   type Podio,
   type SituacaoDoTerceiro,
 } from "./mata-mata";
+import {
+  GOLS_INVALIDOS,
+  golsValidos,
+  placarPadraoDoWO,
+  validarPlacarComPenaltis,
+  validarPlacarDoWO,
+  vencedorDe,
+} from "./placar";
 
 
 export { cruzamentoDosGrupos } from "./grupos";
+export { placarPadraoDoWO } from "./placar";
 export type { ConfrontoDaChave, FolgaDeGrupo, Grupo, GrupoComClassificacao, PartidaDeGrupo, RodadaDosGrupos, VagaDaChave } from "./grupos";
 
 export type { ChaveDoMataMata, DecisaoDoTerceiro, FaseDaChave, PartidaDaChave, Podio, SituacaoDoTerceiro } from "./mata-mata";
@@ -749,10 +758,6 @@ function todasAsPartidas(estado: EstadoTorneio): Partida[] {
 
 // ── Placares ─────────────────────────────────────────────────────────────
 
-function golsValidos(gols: number): boolean {
-  return Number.isInteger(gols) && gols >= 0;
-}
-
 /** Aplica uma mudança a uma partida do torneio em andamento, validando que ela existe. */
 function alterarPartida(
   estado: EstadoTorneio,
@@ -776,22 +781,6 @@ function alterarPartida(
   });
 }
 
-const GOLS_INVALIDOS: ErroDeRegra = {
-  codigo: "placar-invalido",
-  mensagem: "Os gols precisam ser números inteiros, de 0 para cima.",
-};
-
-/** Num W.O., a vitória é do adversário de quem não jogou. */
-function validarPlacarDoWO(partida: Partida, ausenteId: string, placar: Placar): ErroDeRegra | null {
-  if (!golsValidos(placar.primeiro) || !golsValidos(placar.segundo)) return GOLS_INVALIDOS;
-  const [golsAusente, golsAdversario] =
-    partida.primeiro === ausenteId ? [placar.primeiro, placar.segundo] : [placar.segundo, placar.primeiro];
-  if (golsAdversario <= golsAusente) {
-    return { codigo: "placar-invalido", mensagem: "No W.O., o placar precisa dar a vitória ao adversário de quem não jogou." };
-  }
-  return null;
-}
-
 /**
  * Lança ou corrige o placar de uma partida, em qualquer ordem. Empates são aceitos.
  * A partida fica normal: se era W.O., deixa de ser.
@@ -809,11 +798,6 @@ export const lancarPlacar = alteracao(function lancarPlacar(
     wo: null,
   }));
 });
-
-/** O placar sugerido para um W.O.: 3 x 0 para o adversário de quem não jogou. */
-export function placarPadraoDoWO(partida: { primeiro: string | null }, ausenteId: string): Placar {
-  return partida.primeiro === ausenteId ? { primeiro: 0, segundo: 3 } : { primeiro: 3, segundo: 0 };
-}
 
 /**
  * Marca a partida como W.O. de quem não jogou. Sem gols informados, usa o placar padrão
@@ -984,7 +968,7 @@ function situacaoNaPosicao(
   }
   const { partidas } = desempate;
   if (partidas.length === 0) return { tipo: "aguardando-sorteio", empatados };
-  const vencedores = partidas.map(vencedorDoDesempate);
+  const vencedores = partidas.map(vencedorDe);
   // Cada partida elimina um: com n empatados, o desempate termina depois de n - 1 partidas.
   const completo = partidas.length === empatados.length - 1;
   if (!completo || vencedores.some((v) => v === null)) return { tipo: "em-disputa", empatados, partidas };
@@ -1039,18 +1023,11 @@ function sortearMataMata<D extends DesempateDePosicao>(desempate: D, aleatorio: 
 
 /** Se o placar empatar, os pênaltis são obrigatórios e não podem empatar. */
 function validarPlacarDoDesempate(golsPrimeiro: number, golsSegundo: number, penaltis: Placar | null): ErroDeRegra | null {
-  if (!golsValidos(golsPrimeiro) || !golsValidos(golsSegundo)) return GOLS_INVALIDOS;
-  if (golsPrimeiro !== golsSegundo) return null;
-  if (!penaltis) {
-    return { codigo: "penaltis-obrigatorios", mensagem: "Empate na partida de desempate: lance o placar dos pênaltis." };
-  }
-  if (!golsValidos(penaltis.primeiro) || !golsValidos(penaltis.segundo)) {
-    return { codigo: "placar-invalido", mensagem: "Os pênaltis precisam ser números inteiros, de 0 para cima." };
-  }
-  if (penaltis.primeiro === penaltis.segundo) {
-    return { codigo: "penaltis-empatados", mensagem: "Os pênaltis não podem terminar empatados: alguém precisa vencer." };
-  }
-  return null;
+  return validarPlacarComPenaltis(
+    { primeiro: golsPrimeiro, segundo: golsSegundo },
+    penaltis,
+    "Empate na partida de desempate: lance o placar dos pênaltis.",
+  );
 }
 
 /**
@@ -1070,13 +1047,6 @@ function comPlacarNoDesempate<D extends DesempateDePosicao>(
     p.id === partidaId ? { ...p, placar: { ...placar }, penaltis: empatou && penaltis ? { ...penaltis } : null } : p,
   );
   return { ...desempate, partidas: desempate.sorteio ? montarMataMata(desempate.sorteio, partidas, prefixo) : partidas };
-}
-
-/** O vencedor de uma partida de desempate, no placar ou nos pênaltis; null se ainda não foi jogada. */
-function vencedorDoDesempate(partida: PartidaDeDesempate): string | null {
-  const decisivo = partida.placar && partida.placar.primeiro === partida.placar.segundo ? partida.penaltis : partida.placar;
-  if (!decisivo || decisivo.primeiro === decisivo.segundo) return null;
-  return decisivo.primeiro > decisivo.segundo ? partida.primeiro : partida.segundo;
 }
 
 /**
@@ -1113,7 +1083,7 @@ function fasesDoMataMata(
     const espera = vivos.length % 2 === 1 ? vivos[vivos.length - 1]! : null;
     fases.push({ numero: fases.length + 1, partidas, espera });
     montadas += partidas.length;
-    const vencedores = partidas.map(vencedorDoDesempate);
+    const vencedores = partidas.map(vencedorDe);
     if (vencedores.some((v) => v === null)) break;
     vivos = [...(espera ? [espera] : []), ...(vencedores as string[])];
   }

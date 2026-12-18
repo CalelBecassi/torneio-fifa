@@ -2,21 +2,16 @@
 // Parte interna do motor: a tela e os testes usam só a entrada pública (torneio.ts).
 // Trabalha sobre a chave guardada, sem conhecer o resto do estado do torneio.
 
-import type { CodigoDeErro } from "./torneio";
-
-/** Gols de cada lado (o mesmo formato do Placar do motor). */
-interface Gols {
-  primeiro: number;
-  segundo: number;
-}
+import { placarPadraoDoWO, validarPlacarComPenaltis, validarPlacarDoWO, vencedorDe } from "./placar";
+import type { CodigoDeErro, Placar } from "./torneio";
 
 /** O que é guardado de cada partida da chave. Os participantes não são guardados: saem da ordem e dos vencedores. */
 export interface ResultadoNaChave {
   /** "m1", "m2"…: o número do jogo, contado fase a fase. */
   id: string;
-  placar: Gols | null;
+  placar: Placar | null;
   /** Só existe quando o placar empatou; nunca empatado. */
-  penaltis: Gols | null;
+  penaltis: Placar | null;
   /** Id de quem não jogou, quando a partida foi W.O.; null numa partida normal. */
   wo: string | null;
 }
@@ -52,8 +47,8 @@ export interface PartidaDaChave {
   /** O número do jogo cujo vencedor ocupa este lado; null na 1ª fase. */
   origemDoPrimeiro: number | null;
   origemDoSegundo: number | null;
-  placar: Gols | null;
-  penaltis: Gols | null;
+  placar: Placar | null;
+  penaltis: Placar | null;
   /** Id de quem não jogou, quando a partida foi W.O.; null numa partida normal. */
   wo: string | null;
   /** O vencedor, no placar ou nos pênaltis; null se ainda não foi jogada. */
@@ -127,13 +122,6 @@ function nomeDaFase(partidas: number): string {
   return `Fase de ${partidas * 2}`;
 }
 
-function vencedorDe(primeiro: string | null, segundo: string | null, placar: Gols | null, penaltis: Gols | null): string | null {
-  if (primeiro === null || segundo === null) return null;
-  const decisivo = placar && placar.primeiro === placar.segundo ? penaltis : placar;
-  if (!decisivo || decisivo.primeiro === decisivo.segundo) return null;
-  return decisivo.primeiro > decisivo.segundo ? primeiro : segundo;
-}
-
 /** As fases da chave em ordem, com os participantes já definidos pelos vencedores das anteriores. */
 export function fasesDe(chave: ChaveDoMataMata): FaseDaChave[] {
   const fases: FaseDaChave[] = [];
@@ -167,7 +155,7 @@ export function fasesDe(chave: ChaveDoMataMata): FaseDaChave[] {
         placar,
         penaltis,
         wo,
-        vencedor: vencedorDe(a.participante, b.participante, placar, penaltis),
+        vencedor: vencedorDe({ primeiro: a.participante, segundo: b.participante, placar, penaltis }),
       });
       proximos.push({ participante: partidas[partidas.length - 1]!.vencedor, origem: numero, vazio: false });
     }
@@ -195,28 +183,6 @@ export interface FalhaNaChave {
   mensagem: string;
 }
 
-function golsValidos(gols: number): boolean {
-  return Number.isInteger(gols) && gols >= 0;
-}
-
-/** Se o placar empatar, os pênaltis são obrigatórios e não podem empatar. */
-function validarPlacar(placar: Gols, penaltis: Gols | null): FalhaNaChave | null {
-  if (!golsValidos(placar.primeiro) || !golsValidos(placar.segundo)) {
-    return { codigo: "placar-invalido", mensagem: "Os gols precisam ser números inteiros, de 0 para cima." };
-  }
-  if (placar.primeiro !== placar.segundo) return null;
-  if (!penaltis) {
-    return { codigo: "penaltis-obrigatorios", mensagem: "Empate no mata-mata: lance o placar dos pênaltis." };
-  }
-  if (!golsValidos(penaltis.primeiro) || !golsValidos(penaltis.segundo)) {
-    return { codigo: "placar-invalido", mensagem: "Os pênaltis precisam ser números inteiros, de 0 para cima." };
-  }
-  if (penaltis.primeiro === penaltis.segundo) {
-    return { codigo: "penaltis-empatados", mensagem: "Os pênaltis não podem terminar empatados: alguém precisa vencer." };
-  }
-  return null;
-}
-
 /**
  * Lança ou corrige o placar de uma partida da chave. Se empatar, os pênaltis decidem; se
  * não empatar, são ignorados. A partida fica normal: se era W.O., deixa de ser.
@@ -224,10 +190,10 @@ function validarPlacar(placar: Gols, penaltis: Gols | null): FalhaNaChave | null
 export function comPlacar(
   chave: ChaveDoMataMata,
   partidaId: string,
-  placar: Gols,
-  penaltis: Gols | null,
+  placar: Placar,
+  penaltis: Placar | null,
 ): ChaveDoMataMata | FalhaNaChave {
-  const invalido = validarPlacar(placar, penaltis);
+  const invalido = validarPlacarComPenaltis(placar, penaltis, "Empate no mata-mata: lance o placar dos pênaltis.");
   if (invalido) return invalido;
   const empatou = placar.primeiro === placar.segundo;
   return comResultado(chave, partidaId, () => ({
@@ -236,11 +202,6 @@ export function comPlacar(
     penaltis: empatou && penaltis ? { ...penaltis } : null,
     wo: null,
   }));
-}
-
-/** O placar sugerido para um W.O.: 3 x 0 para o adversário de quem não jogou. */
-function placarPadraoDoWO(partida: PartidaDaChave, ausenteId: string): Gols {
-  return partida.primeiro === ausenteId ? { primeiro: 0, segundo: 3 } : { primeiro: 3, segundo: 0 };
 }
 
 /**
@@ -252,22 +213,14 @@ export function comWO(
   chave: ChaveDoMataMata,
   partidaId: string,
   ausenteId: string,
-  placar: Gols | null,
+  placar: Placar | null,
 ): ChaveDoMataMata | FalhaNaChave {
   return comResultado(chave, partidaId, (atual) => {
     if (ausenteId !== atual.primeiro && ausenteId !== atual.segundo) {
       return { codigo: "participante-inexistente", mensagem: "Escolha um dos dois participantes da partida." };
     }
     const gols = placar ?? placarPadraoDoWO(atual, ausenteId);
-    if (!golsValidos(gols.primeiro) || !golsValidos(gols.segundo)) {
-      return { codigo: "placar-invalido", mensagem: "Os gols precisam ser números inteiros, de 0 para cima." };
-    }
-    const [golsAusente, golsAdversario] =
-      atual.primeiro === ausenteId ? [gols.primeiro, gols.segundo] : [gols.segundo, gols.primeiro];
-    if (golsAdversario <= golsAusente) {
-      return { codigo: "placar-invalido", mensagem: "No W.O., o placar precisa dar a vitória ao adversário de quem não jogou." };
-    }
-    return { id: partidaId, placar: { ...gols }, penaltis: null, wo: ausenteId };
+    return validarPlacarDoWO(atual, ausenteId, gols) ?? { id: partidaId, placar: { ...gols }, penaltis: null, wo: ausenteId };
   });
 }
 
@@ -321,7 +274,7 @@ function comResultado(
   const seguinte = partidas.find(
     (p) => p.placar && (p.origemDoPrimeiro === atual.numero || p.origemDoSegundo === atual.numero),
   );
-  const novoVencedor = vencedorDe(atual.primeiro, atual.segundo, novo.placar, novo.penaltis);
+  const novoVencedor = vencedorDe({ primeiro: atual.primeiro, segundo: atual.segundo, placar: novo.placar, penaltis: novo.penaltis });
   if (seguinte && atual.vencedor !== novoVencedor) {
     const mudanca = novoVencedor === null ? "Essa partida ficaria sem vencedor" : "Essa correção muda o vencedor";
     return {
@@ -394,7 +347,7 @@ function disputaDoTerceiroEm(chave: ChaveDoMataMata, fases: FaseDaChave[]): Part
     placar: resultado.placar,
     penaltis: resultado.penaltis,
     wo: resultado.wo,
-    vencedor: vencedorDe(primeiro, segundo, resultado.placar, resultado.penaltis),
+    vencedor: vencedorDe({ primeiro, segundo, placar: resultado.placar, penaltis: resultado.penaltis }),
   };
 }
 
