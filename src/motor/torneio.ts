@@ -86,7 +86,7 @@ export type Modalidade = "turno-unico" | "turno-e-returno";
 /**
  * Como o torneio é disputado. pontos-corridos: todos contra todos, em rodadas.
  * mata-mata: chave eliminatória sorteada no início. grupos-e-mata-mata: grupos sorteados
- * no início, cada um em pontos corridos interno (o mata-mata depois dos grupos vem depois).
+ * no início, cada um em pontos corridos interno, e depois um mata-mata com os 2 primeiros de cada.
  */
 export type Formato = "pontos-corridos" | "mata-mata" | "grupos-e-mata-mata";
 
@@ -135,7 +135,10 @@ export interface EstadoTorneio {
    * Um empate que precisa de desempate e ainda não tem nada guardado é derivado na hora.
    */
   desempatesDosGrupos: DesempateDeGrupo[];
-  /** No mata-mata, a chave sorteada ao iniciar, com os resultados; nunca refeita. null nos demais formatos e antes de iniciar. */
+  /**
+   * No mata-mata, a chave sorteada ao iniciar; nos grupos e mata-mata, a montada ao encerrar a
+   * fase de grupos (null enquanto ela não foi encerrada). Com os resultados; nunca refeita.
+   */
   chave: ChaveDoMataMata | null;
 }
 
@@ -211,6 +214,8 @@ export type CodigoDeErro =
   | "partida-indefinida"
   | "partida-seguinte-jogada"
   | "numero-de-grupos-invalido"
+  | "fase-de-grupos-com-pendencias"
+  | "fase-de-grupos-encerrada"
   | "torneio-nao-comecou"
   | "partida-inexistente"
   | "placar-invalido"
@@ -633,12 +638,50 @@ export function rodadasDosGrupos(estado: EstadoTorneio): RodadaDosGrupos[] {
  * A chave provisória: os confrontos da 1ª fase do mata-mata com quem estaria
  * classificado se a fase de grupos acabasse agora (os 2 primeiros de cada grupo na
  * classificação atual), no cruzamento estilo Copa e na ordem da chave. Vazia fora dos
- * grupos e mata-mata e antes de iniciar.
+ * grupos e mata-mata, antes de iniciar e depois do encerramento da fase de grupos.
  */
 export function chaveProvisoria(estado: EstadoTorneio): ConfrontoDaChave[] {
   if (estado.formato !== "grupos-e-mata-mata" || estado.grupos.length === 0) return [];
+  if (faseDeGruposEncerrada(estado)) return [];
   return chaveDosGrupos(gruposDoTorneio(estado));
 }
+
+/** Nos grupos e mata-mata, a fase de grupos foi encerrada: o mata-mata já foi montado. */
+export function faseDeGruposEncerrada(estado: EstadoTorneio): boolean {
+  return estado.formato === "grupos-e-mata-mata" && estado.chave !== null;
+}
+
+const FASE_DE_GRUPOS_ENCERRADA: ErroDeRegra = {
+  codigo: "fase-de-grupos-encerrada",
+  mensagem: "A fase de grupos foi encerrada: os placares e desempates dos grupos não podem mais mudar.",
+};
+
+/**
+ * A fase de grupos pode ser encerrada: o torneio de grupos e mata-mata está em andamento,
+ * todas as partidas dos grupos têm placar e nenhum desempate de grupo está pendente.
+ */
+export function podeEncerrarFaseDeGrupos(estado: EstadoTorneio): boolean {
+  if (estado.formato !== "grupos-e-mata-mata" || estado.status !== "em-andamento") return false;
+  if (faseDeGruposEncerrada(estado)) return false;
+  return todasComPlacar(estado) && !haDesempatePendenteNosGrupos(estado);
+}
+
+/**
+ * Encerra a fase de grupos: monta o mata-mata com os 2 primeiros de cada grupo (já com os
+ * desempates dos grupos aplicados), no cruzamento estilo Copa. Daí em diante, os placares,
+ * W.O. e desempates dos grupos ficam travados.
+ */
+export const encerrarFaseDeGrupos = alteracao(function encerrarFaseDeGrupos(estado: EstadoTorneio): Resultado {
+  if (faseDeGruposEncerrada(estado)) return { ok: false, erro: FASE_DE_GRUPOS_ENCERRADA };
+  if (!podeEncerrarFaseDeGrupos(estado)) {
+    return falha(
+      "fase-de-grupos-com-pendencias",
+      "A fase de grupos só pode ser encerrada quando todas as partidas dos grupos têm placar e não há desempate pendente.",
+    );
+  }
+  const ordem = chaveDosGrupos(gruposDoTorneio(estado)).flatMap((c) => [c.primeiro.participanteId, c.segundo.participanteId]);
+  return sucesso({ ...estado, chave: montarChave(ordem) });
+});
 
 /** Todas as partidas do torneio, de todas as rodadas, na ordem das rodadas. */
 function todasAsPartidas(estado: EstadoTorneio): Partida[] {
@@ -660,6 +703,7 @@ function alterarPartida(
   if (estado.status !== "em-andamento") {
     return falha("torneio-nao-comecou", "Os placares só podem ser lançados depois que o torneio começa.");
   }
+  if (faseDeGruposEncerrada(estado)) return { ok: false, erro: FASE_DE_GRUPOS_ENCERRADA };
   const atual = todasAsPartidas(estado).find((p) => p.id === partidaId);
   if (!atual) return falha("partida-inexistente", "Essa partida não existe.");
   const nova = mudanca(atual);
@@ -1238,6 +1282,7 @@ export const sortearDesempateDoGrupo = alteracao(function sortearDesempateDoGrup
   posicao: number,
   aleatorio: Aleatorio,
 ): Resultado {
+  if (faseDeGruposEncerrada(estado)) return { ok: false, erro: FASE_DE_GRUPOS_ENCERRADA };
   const desempate = gruposDesempatados(estado)
     .flatMap((g) => g.desempates)
     .find((d) => d.vigente.grupo === grupo && d.vigente.posicao === posicao);
@@ -1258,6 +1303,7 @@ export const lancarPlacarDoDesempateDoGrupo = alteracao(function lancarPlacarDoD
   golsSegundo: number,
   penaltis: Placar | null = null,
 ): Resultado {
+  if (faseDeGruposEncerrada(estado)) return { ok: false, erro: FASE_DE_GRUPOS_ENCERRADA };
   const invalido = validarPlacarDoDesempate(golsPrimeiro, golsSegundo, penaltis);
   if (invalido) return { ok: false, erro: invalido };
   const desempate = gruposDesempatados(estado)
@@ -1398,38 +1444,45 @@ export const removerParticipante = alteracao(function removerParticipante(estado
 
 /**
  * O torneio pode ser encerrado: nos pontos corridos, quando todas as partidas têm placar e
- * o 1º lugar está decidido; no mata-mata, quando a final tem placar.
+ * o 1º lugar está decidido; no mata-mata (inclusive o que vem depois da fase de grupos),
+ * quando a final tem placar.
  */
 export function podeEncerrar(estado: EstadoTorneio): boolean {
   if (estado.status !== "em-andamento") return false;
-  if (estado.formato === "mata-mata") return estado.chave !== null && campeaoDe(estado.chave) !== null;
-  // O encerramento dos grupos e mata-mata ainda não existe.
+  if (temMataMata(estado)) return estado.chave !== null && campeaoDe(estado.chave) !== null;
   if (estado.formato !== "pontos-corridos" || !todasComPlacar(estado)) return false;
   const { tipo } = situacaoDoDesempate(estado);
   return tipo === "sem-empate" || tipo === "resolvido";
 }
 
+/** Se o torneio termina num mata-mata: o formato mata-mata ou os grupos e mata-mata. */
+function temMataMata(estado: EstadoTorneio): boolean {
+  return estado.formato === "mata-mata" || estado.formato === "grupos-e-mata-mata";
+}
+
+function motivoParaNaoEncerrar(estado: EstadoTorneio): string {
+  if (estado.formato === "grupos-e-mata-mata" && !faseDeGruposEncerrada(estado)) {
+    return "Encerre a fase de grupos e jogue o mata-mata antes de encerrar o torneio.";
+  }
+  return temMataMata(estado)
+    ? "O mata-mata só pode ser encerrado quando a final tem placar."
+    : "O torneio só pode ser encerrado quando todas as partidas têm placar e o 1º lugar está decidido.";
+}
+
 /** Encerra o torneio. Depois disso, nenhuma alteração é aceita. */
 export const encerrarTorneio = alteracao(function encerrarTorneio(estado: EstadoTorneio): Resultado {
-  if (!podeEncerrar(estado)) {
-    return falha(
-      "nao-pode-encerrar",
-      estado.formato === "mata-mata"
-        ? "O mata-mata só pode ser encerrado quando a final tem placar."
-        : "O torneio só pode ser encerrado quando todas as partidas têm placar e o 1º lugar está decidido.",
-    );
-  }
+  if (!podeEncerrar(estado)) return falha("nao-pode-encerrar", motivoParaNaoEncerrar(estado));
   return sucesso({ ...estado, status: "encerrado" });
 });
 
 /**
  * Os campeões anunciados (ids), só depois do encerramento: o 1º colocado, o vencedor
  * da partida de desempate ou, com posição dividida, todos os empatados no 1º lugar.
- * No mata-mata, o vencedor da final.
+ * No mata-mata (inclusive o que vem depois da fase de grupos), o vencedor da final.
  */
 export function campeoes(estado: EstadoTorneio): string[] {
   if (estado.status !== "encerrado") return [];
-  if (estado.formato === "mata-mata") {
+  if (temMataMata(estado)) {
     const campeao = estado.chave ? campeaoDe(estado.chave) : null;
     return campeao ? [campeao] : [];
   }
