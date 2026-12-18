@@ -54,7 +54,7 @@ function partidasDoDesempate(estado: EstadoTorneio): readonly PartidaDeDesempate
 }
 
 /** As partidas como "Primeiro x Segundo", para comparar com legibilidade. */
-function confrontos(estado: EstadoTorneio): string[] {
+function partidasLegiveis(estado: EstadoTorneio): string[] {
   return partidasDoDesempate(estado).map((p) => `${nome(estado, p.primeiro)} x ${nome(estado, p.segundo)}`);
 }
 
@@ -75,14 +75,14 @@ describe("sorteio de desempate com três empatados", () => {
     const estado = estadoDe(sortearDesempate(empatadosAguardandoSorteio("Ana", "Bruno", "Carla"), sementeFixa));
 
     expect(situacaoDoDesempate(estado)).toMatchObject({ tipo: "em-disputa" });
-    expect(confrontos(estado)).toEqual(["Bruno x Carla"]);
+    expect(partidasLegiveis(estado)).toEqual(["Bruno x Carla"]);
   });
   it("quem espera enfrenta na final o vencedor da outra partida, e o vencedor da final é o campeão", () => {
     let estado = estadoDe(sortearDesempate(empatadosAguardandoSorteio("Ana", "Bruno", "Carla"), sementeFixa));
     estado = vence(estado, "Carla", "Bruno");
 
     expect(situacaoDoDesempate(estado)).toMatchObject({ tipo: "em-disputa" });
-    expect(confrontos(estado)).toEqual(["Bruno x Carla", "Ana x Carla"]);
+    expect(partidasLegiveis(estado)).toEqual(["Bruno x Carla", "Ana x Carla"]);
 
     estado = vence(estado, "Ana", "Carla");
     expect(situacaoDoDesempate(estado)).toMatchObject({ tipo: "resolvido", campeoes: [id(estado, "Ana")] });
@@ -98,13 +98,13 @@ describe("sorteio de desempate com quatro empatados", () => {
   it("forma duas semifinais e os vencedores fazem a final", () => {
     // Com a semente fixa, a ordem sorteada é Bruno, Carla, Davi, Ana.
     let estado = estadoDe(sortearDesempate(empatadosAguardandoSorteio("Ana", "Bruno", "Carla", "Davi"), sementeFixa));
-    expect(confrontos(estado)).toEqual(["Bruno x Carla", "Davi x Ana"]);
+    expect(partidasLegiveis(estado)).toEqual(["Bruno x Carla", "Davi x Ana"]);
 
     estado = vence(estado, "Bruno", "Carla");
     // A final só aparece quando as duas semifinais têm vencedor.
-    expect(confrontos(estado)).toEqual(["Bruno x Carla", "Davi x Ana"]);
+    expect(partidasLegiveis(estado)).toEqual(["Bruno x Carla", "Davi x Ana"]);
     estado = vence(estado, "Ana", "Davi");
-    expect(confrontos(estado)).toEqual(["Bruno x Carla", "Davi x Ana", "Bruno x Ana"]);
+    expect(partidasLegiveis(estado)).toEqual(["Bruno x Carla", "Davi x Ana", "Bruno x Ana"]);
     expect(situacaoDoDesempate(estado)).toMatchObject({ tipo: "em-disputa" });
 
     estado = vence(estado, "Bruno", "Ana");
@@ -118,15 +118,15 @@ describe("sorteio de desempate com cinco empatados", () => {
     let estado = estadoDe(
       sortearDesempate(empatadosAguardandoSorteio("Ana", "Bruno", "Carla", "Davi", "Eva"), sementeFixa),
     );
-    expect(confrontos(estado)).toEqual(["Bruno x Carla", "Davi x Eva"]);
+    expect(partidasLegiveis(estado)).toEqual(["Bruno x Carla", "Davi x Eva"]);
 
     estado = vence(estado, "Carla", "Bruno");
     estado = vence(estado, "Eva", "Davi");
     // Ana, que esperou, entra na fase seguinte; agora quem sobra sem par é Eva, que espera na final.
-    expect(confrontos(estado)).toEqual(["Bruno x Carla", "Davi x Eva", "Ana x Carla"]);
+    expect(partidasLegiveis(estado)).toEqual(["Bruno x Carla", "Davi x Eva", "Ana x Carla"]);
 
     estado = vence(estado, "Ana", "Carla");
-    expect(confrontos(estado)).toEqual(["Bruno x Carla", "Davi x Eva", "Ana x Carla", "Eva x Ana"]);
+    expect(partidasLegiveis(estado)).toEqual(["Bruno x Carla", "Davi x Eva", "Ana x Carla", "Eva x Ana"]);
     expect(situacaoDoDesempate(estado)).toMatchObject({ tipo: "em-disputa" });
 
     estado = vence(estado, "Eva", "Ana");
@@ -157,7 +157,7 @@ describe("resultado do sorteio de desempate", () => {
     const estado = estadoDe(sortearDesempate(empatadosAguardandoSorteio("Ana", "Bruno", "Carla"), sementeFixa));
     const outraSemente = () => 0.99;
     expect(sortearDesempate(estado, outraSemente)).toMatchObject({ ok: false, erro: { codigo: "sem-sorteio-pendente" } });
-    expect(confrontos(estado)).toEqual(["Bruno x Carla"]);
+    expect(partidasLegiveis(estado)).toEqual(["Bruno x Carla"]);
   });
 
   it("sem desempate esperando sorteio, não há sorteio a fazer nem a mostrar", () => {
@@ -192,7 +192,7 @@ describe("partidas do mata-mata do sorteio", () => {
 
     // Bruno 1 (3) x (4) 1 Carla: Carla vence nos pênaltis e vai à final contra Ana.
     const estado = estadoDe(lancarPlacarDoDesempate(antes, semifinal.id, 1, 1, { primeiro: 3, segundo: 4 }));
-    expect(confrontos(estado)).toEqual(["Bruno x Carla", "Ana x Carla"]);
+    expect(partidasLegiveis(estado)).toEqual(["Bruno x Carla", "Ana x Carla"]);
     const estatisticasDepois = classificacao(estado).map(({ posicao: _, ...resto }) => resto);
     expect(estatisticasDepois).toEqual(expect.arrayContaining(estatisticasAntes));
   });
@@ -205,7 +205,7 @@ describe("partidas do mata-mata do sorteio", () => {
 
     // Na verdade Bruno venceu a primeira partida: a final passa a ser Ana x Bruno, ainda por jogar.
     estado = vence(estado, "Bruno", "Carla");
-    expect(confrontos(estado)).toEqual(["Bruno x Carla", "Ana x Bruno"]);
+    expect(partidasLegiveis(estado)).toEqual(["Bruno x Carla", "Ana x Bruno"]);
     expect(partidasDoDesempate(estado)[1]!.placar).toBeNull();
     expect(situacaoDoDesempate(estado)).toMatchObject({ tipo: "em-disputa" });
   });

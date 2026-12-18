@@ -58,7 +58,7 @@ import {
   type EscolhaDeDesempate,
   type EstadoTorneio,
   type FaseDaChave,
-  type FaseDoMataMata,
+  type FaseDoSorteioDeDesempate,
   type Formato,
   type LinhaClassificacao,
   type Modalidade,
@@ -67,6 +67,7 @@ import {
   type Placar,
   type Partida,
   type PartidaDaChave,
+  type PartidaDaChaveProvisoria,
   type PartidaDeDesempate,
   type Resultado,
   type VagaDaChave,
@@ -438,8 +439,8 @@ async function aoIniciarTorneio(): Promise<void> {
     tela.torneio && formatoDoTorneio(tela.torneio.estado) === "mata-mata"
       ? "A chave inteira será sorteada, sem poder ser refeita,"
       : tela.torneio && formatoDoTorneio(tela.torneio.estado) === "grupos-e-mata-mata"
-        ? "Os grupos e os confrontos serão sorteados, sem volta,"
-        : "Os confrontos serão sorteados";
+        ? "Os grupos e as partidas serão sorteados, sem volta,"
+        : "As partidas serão sorteadas";
   const confirmou = window.confirm(
     `Iniciar o torneio com ${quantos} participantes?\n\n${sorteio} e a lista de participantes não poderá mais mudar.`,
   );
@@ -606,7 +607,7 @@ function secaoGrupos(estado: EstadoTorneio): HTMLElement[] {
   return chave ? [...cartoes, chave] : cartoes;
 }
 
-/** Um desempate de grupo: quem empatou, o sorteio (se 3 ou mais), as partidas e o resultado. */
+/** Um desempate de grupo: quem empatou, o sorteio (se 3 ou mais), as partidas e quem venceu. */
 function blocoDesempateDoGrupo(estado: EstadoTorneio, desempate: DesempateDoGrupo): HTMLElement {
   const { grupo, posicao, situacao, sorteio } = desempate;
   const organizador = podeEditarGrupos(estado);
@@ -640,11 +641,11 @@ function blocoDesempateDoGrupo(estado: EstadoTorneio, desempate: DesempateDoGrup
     bloco.append(
       el(
         "p",
-        { class: "resultado-sorteio" },
+        { class: "ordem-sorteada" },
         "Sorteio de desempate: ",
         el("strong", {}, sorteio.ordem.map((id) => nomeDoParticipante(estado, id)).join(", ")),
       ),
-      ...sorteio.fases.map((fase) => faseDoMataMata(estado, fase, organizador)),
+      ...sorteio.fases.map((fase) => faseDoSorteioDeDesempate(estado, fase, organizador)),
     );
   } else if (desempateEmAndamentoOuResolvido(situacao)) {
     bloco.append(
@@ -656,7 +657,7 @@ function blocoDesempateDoGrupo(estado: EstadoTorneio, desempate: DesempateDoGrup
     bloco.append(
       el(
         "p",
-        { class: "resultado-desempate" },
+        { class: "desempate-decidido" },
         `${listaDeNomes(estado, situacao.campeoes)} venceu o desempate e fica com o ${posicao}º lugar do grupo ${grupo}.`,
       ),
     );
@@ -668,44 +669,26 @@ function blocoDesempateDoGrupo(estado: EstadoTorneio, desempate: DesempateDoGrup
   return bloco;
 }
 
-/** O nome de uma fase da chave provisória pelo número de partidas (mesmos nomes do mata-mata). */
-function nomeDaFase(partidas: number): string {
-  if (partidas === 1) return "Final";
-  if (partidas === 2) return "Semifinal";
-  if (partidas === 4) return "Quartas de final";
-  if (partidas === 8) return "Oitavas de final";
-  return `Fase de ${partidas * 2}`;
-}
-
 /**
  * A chave do mata-mata com quem estaria classificado se a fase de grupos acabasse agora:
- * os confrontos da 1ª fase, com a posição no grupo, e o caminho até a final.
+ * as partidas da 1ª fase, com a posição no grupo, e o caminho até a final.
  */
 function secaoChaveProvisoria(estado: EstadoTorneio): HTMLElement | null {
-  const confrontos = chaveProvisoria(estado);
-  if (confrontos.length === 0) return null;
-  const vaga = (v: VagaDaChave) => `${nomeDoParticipante(estado, v.participanteId)} (${v.posicao}º ${v.grupo})`;
-  const linha = (primeiro: string, segundo: string) =>
+  const chave = chaveProvisoria(estado);
+  if (chave.length === 0) return null;
+  const lado = (vaga: VagaDaChave | null, origem: number | null) =>
+    vaga ? `${nomeDoParticipante(estado, vaga.participanteId)} (${vaga.posicao}º ${vaga.grupo})` : `Vencedor do jogo ${origem}`;
+  const linha = (p: PartidaDaChaveProvisoria) =>
     el(
       "li",
       { class: "partida" },
-      el("span", { class: "lado lado-primeiro" }, primeiro),
+      el("span", { class: "lado lado-primeiro" }, lado(p.primeiro, p.origemDoPrimeiro)),
       el("span", { class: "versus" }, "×"),
-      el("span", { class: "lado lado-segundo" }, segundo),
+      el("span", { class: "lado lado-segundo" }, lado(p.segundo, p.origemDoSegundo)),
     );
-  const fase = (partidas: number, linhas: HTMLElement[]) =>
-    el("div", { class: "fase-mata-mata" }, el("h3", {}, nomeDaFase(partidas)), el("ul", { class: "partidas" }, ...linhas));
-
-  const fases = [fase(confrontos.length, confrontos.map((c) => linha(vaga(c.primeiro), vaga(c.segundo))))];
-  // Nas fases seguintes, os vencedores de cada par de jogos da fase anterior se enfrentam.
-  let jogosAntes = 0;
-  for (let anteriores = confrontos.length; anteriores > 1; anteriores /= 2) {
-    const linhas = Array.from({ length: anteriores / 2 }, (_, i) =>
-      linha(`Vencedor do jogo ${jogosAntes + 2 * i + 1}`, `Vencedor do jogo ${jogosAntes + 2 * i + 2}`),
-    );
-    fases.push(fase(anteriores / 2, linhas));
-    jogosAntes += anteriores;
-  }
+  const fases = chave.map((fase) =>
+    el("div", { class: "fase-mata-mata" }, el("h3", {}, fase.nome), el("ul", { class: "partidas" }, ...fase.partidas.map(linha))),
+  );
 
   return el(
     "section",
@@ -889,7 +872,7 @@ function listaDeNomes(estado: EstadoTorneio, ids: readonly string[]): string {
   return nomes.length <= 1 ? (nomes[0] ?? "") : `${nomes.slice(0, -1).join(", ")} e ${nomes[nomes.length - 1]}`;
 }
 
-/** O desempate do 1º lugar: aviso, escolha do organizador, partidas de desempate e o resultado. */
+/** O desempate do 1º lugar: aviso, escolha do organizador, partidas de desempate e quem venceu. */
 function secaoDesempate(estado: EstadoTorneio): HTMLElement | null {
   const situacao = situacaoDoDesempate(estado);
   if (situacao.tipo === "sem-empate") return null;
@@ -943,11 +926,11 @@ function secaoDesempate(estado: EstadoTorneio): HTMLElement | null {
     secao.append(
       el(
         "p",
-        { class: "resultado-sorteio" },
+        { class: "ordem-sorteada" },
         "Sorteio de desempate: ",
         el("strong", {}, sorteio.ordem.map((id) => nomeDoParticipante(estado, id)).join(", ")),
       ),
-      ...sorteio.fases.map((fase) => faseDoMataMata(estado, fase, organizador)),
+      ...sorteio.fases.map((fase) => faseDoSorteioDeDesempate(estado, fase, organizador)),
     );
   } else if (desempateEmAndamentoOuResolvido(situacao) && situacao.partidas.length > 0) {
     secao.append(
@@ -959,7 +942,7 @@ function secaoDesempate(estado: EstadoTorneio): HTMLElement | null {
     secao.append(
       el(
         "p",
-        { class: "resultado-desempate" },
+        { class: "desempate-decidido" },
         situacao.escolha === "posicao-dividida"
           ? `Posição dividida: ${listaDeNomes(estado, situacao.campeoes)} dividem o 1º lugar.`
           : `${listaDeNomes(estado, situacao.campeoes)} venceu o desempate e fica com o 1º lugar.`,
@@ -974,7 +957,7 @@ function secaoDesempate(estado: EstadoTorneio): HTMLElement | null {
 }
 
 /** Uma fase do mata-mata do sorteio: título, partidas e quem espera na seguinte. */
-function faseDoMataMata(estado: EstadoTorneio, fase: FaseDoMataMata, organizador: boolean): HTMLElement {
+function faseDoSorteioDeDesempate(estado: EstadoTorneio, fase: FaseDoSorteioDeDesempate, organizador: boolean): HTMLElement {
   const final = fase.partidas.length === 1 && fase.espera === null;
   const titulo = final ? "Final" : fase.partidas.length === 2 && fase.espera === null ? "Semifinais" : `Fase ${fase.numero}`;
   return el(
@@ -1216,8 +1199,8 @@ function faseDaChave(estado: EstadoTorneio, fase: FaseDaChave): HTMLElement {
 /** Uma partida da chave; na disputa de 3º lugar, os lados vêm dos perdedores das semifinais. */
 function linhaPartidaDaChave(estado: EstadoTorneio, partida: PartidaDaChave, origem: "Vencedor" | "Perdedor" = "Vencedor"): HTMLElement {
   const organizador = podeEditar(estado);
-  const nome = (id: string | null, jogo: number | null) =>
-    id !== null ? nomeDoParticipante(estado, id) : `${origem} do jogo ${jogo ?? "?"}`;
+  const nome = (id: string | null, numero: number | null) =>
+    id !== null ? nomeDoParticipante(estado, id) : `${origem} do jogo ${numero ?? "?"}`;
   const nomePrimeiro = nome(partida.primeiro, partida.origemDoPrimeiro);
   const nomeSegundo = nome(partida.segundo, partida.origemDoSegundo);
   const definida = partida.primeiro !== null && partida.segundo !== null;
@@ -1286,7 +1269,7 @@ function linhaPartidaDaChave(estado: EstadoTorneio, partida: PartidaDaChave, ori
     lado(partida.segundo, nomeSegundo, "lado-segundo"),
   ];
   const classe = `partida${partida.placar ? "" : " pendente"}`;
-  const rotulo = el("span", { class: "numero-jogo" }, `Jogo ${partida.numero}`);
+  const rotulo = el("span", { class: "numero-partida" }, `Jogo ${partida.numero}`);
   if (!organizador || !definida) return el("li", {}, rotulo, el("div", { class: classe }, ...conteudo));
   const botao = el(
     "button",
@@ -1541,8 +1524,8 @@ function secaoParticipantes(estado: EstadoTorneio): HTMLElement {
                 formatoDoTorneio(estado) === "grupos-e-mata-mata" ? " (3 por grupo)" : ""
               }.`
             : formatoDoTorneio(estado) === "grupos-e-mata-mata"
-              ? "Ao iniciar, os grupos e os confrontos são sorteados e a lista de participantes não muda mais."
-              : "Ao iniciar, os confrontos são sorteados e a lista de participantes não muda mais.",
+              ? "Ao iniciar, os grupos e as partidas são sorteados e a lista de participantes não muda mais."
+              : "Ao iniciar, as partidas são sorteadas e a lista de participantes não muda mais.",
         ),
       ),
     );

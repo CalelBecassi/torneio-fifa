@@ -21,7 +21,7 @@ function estadoDe(resultado: Resultado): EstadoTorneio {
   return resultado.estado;
 }
 
-/** Torneio iniciado sem sorteio (aleatório sempre 0), para os confrontos serem previsíveis. */
+/** Torneio iniciado sem sorteio (aleatório sempre 0), para as partidas serem previsíveis. */
 function iniciado(...nomes: string[]): EstadoTorneio {
   let estado = estadoDe(criarTorneio("Torneio"));
   for (const nome of nomes) estado = estadoDe(adicionarParticipante(estado, nome));

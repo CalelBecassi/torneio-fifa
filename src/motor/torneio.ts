@@ -2,23 +2,41 @@
 // O vocabulário segue o GLOSSARY.md.
 
 import {
+  aplicarDesempate,
+  comPlacarNoDesempate,
+  comSorteio,
+  desempateAindaVale,
+  desempateEmAndamentoOuResolvido,
+  fasesDoMataMata,
+  novoDesempate,
+  situacaoNaPosicao,
+  validarPlacarDoDesempate,
+  type FaseDoSorteioDeDesempate,
+} from "./desempate";
+import {
   MINIMO_POR_GRUPO,
-  chaveDosGrupos,
   distribuirEmGrupos,
+  fasesDaChaveProvisoria,
   gerarRodadasDosGrupos,
   gruposComClassificacao,
+  gruposDesempatados,
+  paraMostrar,
+  prefixoNoGrupo,
   rodadasComFolgas,
-  type ConfrontoDaChave,
+  vagasDaChaveDosGrupos,
+  type DesempateDeGrupo,
+  type DesempateDoGrupo,
+  type FaseDaChaveProvisoria,
   type Grupo,
   type GrupoComClassificacao,
-  type GrupoPorCriterios,
+  type GrupoDesempatado,
   type RodadaDosGrupos,
 } from "./grupos";
 import {
   comDecisaoDoTerceiro,
   comPlacar,
   comWO,
-  semResultado,
+  semPlacar,
   semWO,
   fasesDe,
   montarChave,
@@ -31,10 +49,24 @@ import {
   type Podio,
   type SituacaoDoTerceiro,
 } from "./mata-mata";
+import { GOLS_INVALIDOS, golsValidos, placarPadraoDoWO, validarPlacarDoWO } from "./placar";
 
-
+export { desempateEmAndamentoOuResolvido } from "./desempate";
+export type { FaseDoSorteioDeDesempate } from "./desempate";
 export { cruzamentoDosGrupos } from "./grupos";
-export type { ConfrontoDaChave, FolgaDeGrupo, Grupo, GrupoComClassificacao, PartidaDeGrupo, RodadaDosGrupos, VagaDaChave } from "./grupos";
+export { placarPadraoDoWO } from "./placar";
+export type {
+  DesempateDeGrupo,
+  DesempateDoGrupo,
+  FaseDaChaveProvisoria,
+  FolgaDeGrupo,
+  Grupo,
+  GrupoComClassificacao,
+  PartidaDaChaveProvisoria,
+  PartidaDeGrupo,
+  RodadaDosGrupos,
+  VagaDaChave,
+} from "./grupos";
 
 export type { ChaveDoMataMata, DecisaoDoTerceiro, FaseDaChave, PartidaDaChave, Podio, SituacaoDoTerceiro } from "./mata-mata";
 
@@ -50,7 +82,7 @@ export interface Placar {
   segundo: number;
 }
 
-/** Um confronto entre dois participantes (ids). A ordem dos dois só serve para exibição. */
+/** Uma partida entre dois participantes (ids). A ordem dos dois só serve para exibição. */
 export interface Partida {
   id: string;
   primeiro: string;
@@ -141,7 +173,7 @@ export interface EstadoTorneio {
   desempatesDosGrupos: DesempateDeGrupo[];
   /**
    * No mata-mata, a chave sorteada ao iniciar; nos grupos e mata-mata, a montada ao encerrar a
-   * fase de grupos (null enquanto ela não foi encerrada). Com os resultados; nunca refeita.
+   * fase de grupos (null enquanto ela não foi encerrada). Com os placares; nunca refeita.
    */
   chave: ChaveDoMataMata | null;
 }
@@ -218,6 +250,8 @@ export type CodigoDeErro =
   | "partida-indefinida"
   | "partida-seguinte-jogada"
   | "numero-de-grupos-invalido"
+  | "formato-invalido"
+  | "modalidade-invalida"
   | "fase-de-grupos-com-pendencias"
   | "fase-de-grupos-encerrada"
   | "torneio-nao-comecou"
@@ -280,6 +314,24 @@ const NUMERO_DE_GRUPOS_INVALIDO: ErroDeRegra = {
   mensagem: "Escolha 2, 4 ou 8 grupos.",
 };
 
+const FORMATO_INVALIDO: ErroDeRegra = {
+  codigo: "formato-invalido",
+  mensagem: "Escolha um formato: pontos corridos, mata-mata ou grupos e mata-mata.",
+};
+
+function formatoValido(formato: unknown): formato is Formato {
+  return formato === "pontos-corridos" || formato === "mata-mata" || formato === "grupos-e-mata-mata";
+}
+
+const MODALIDADE_INVALIDA: ErroDeRegra = {
+  codigo: "modalidade-invalida",
+  mensagem: "Escolha uma modalidade: turno único ou turno e returno.",
+};
+
+function modalidadeValida(modalidade: unknown): modalidade is Modalidade {
+  return modalidade === "turno-unico" || modalidade === "turno-e-returno";
+}
+
 /**
  * Cria um torneio novo. O nome é obrigatório e espaços nas pontas são removidos.
  * Sem escolhas, é de pontos corridos em turno único.
@@ -287,7 +339,12 @@ const NUMERO_DE_GRUPOS_INVALIDO: ErroDeRegra = {
 export function criarTorneio(nome: string, escolhas: Partial<EscolhasDoTorneio> = {}): Resultado {
   const nomeLimpo = nome.trim();
   if (nomeLimpo === "") return falha("nome-obrigatorio", "Dê um nome ao torneio.");
-  const { formato, modalidade, numeroDeGrupos } = { ...ESCOLHAS_PADRAO, ...escolhas };
+  // Uma escolha ausente (ou undefined) fica com o padrão.
+  const formato = escolhas.formato ?? ESCOLHAS_PADRAO.formato;
+  const modalidade = escolhas.modalidade ?? ESCOLHAS_PADRAO.modalidade;
+  const numeroDeGrupos = escolhas.numeroDeGrupos ?? ESCOLHAS_PADRAO.numeroDeGrupos;
+  if (!formatoValido(formato)) return { ok: false, erro: FORMATO_INVALIDO };
+  if (!modalidadeValida(modalidade)) return { ok: false, erro: MODALIDADE_INVALIDA };
   if (!numeroDeGruposValido(numeroDeGrupos)) return { ok: false, erro: NUMERO_DE_GRUPOS_INVALIDO };
   return sucesso({
     versao: 2,
@@ -334,12 +391,16 @@ export const alterarEscolhas = alteracao(function alterarEscolhas(
   if (estado.status !== "inscricoes") {
     return falha("torneio-ja-comecou", "O torneio já começou: o formato e a modalidade não podem mais mudar.");
   }
+  const formato = escolhas.formato ?? estado.formato;
+  if (!formatoValido(formato)) return { ok: false, erro: FORMATO_INVALIDO };
+  const modalidade = escolhas.modalidade ?? estado.modalidade;
+  if (!modalidadeValida(modalidade)) return { ok: false, erro: MODALIDADE_INVALIDA };
   const numeroDeGrupos = escolhas.numeroDeGrupos ?? estado.numeroDeGrupos;
   if (!numeroDeGruposValido(numeroDeGrupos)) return { ok: false, erro: NUMERO_DE_GRUPOS_INVALIDO };
   return sucesso({
     ...estado,
-    formato: escolhas.formato ?? estado.formato,
-    modalidade: escolhas.modalidade ?? estado.modalidade,
+    formato,
+    modalidade,
     numeroDeGrupos,
   });
 });
@@ -483,7 +544,7 @@ function gerarTurno(ids: readonly string[]): Rodada[] {
 }
 
 /**
- * O segundo turno: repete os confrontos do primeiro, na mesma ordem, depois dele.
+ * O segundo turno: repete as partidas do primeiro, na mesma ordem, depois dele.
  * Os lados se invertem, para quem apareceu primeiro aparecer em segundo.
  */
 function gerarReturno(turno: readonly Rodada[]): Rodada[] {
@@ -521,7 +582,7 @@ function mensagemDoMinimo(estado: EstadoTorneio, minimo: number): string {
 }
 
 /**
- * Inicia o torneio: sorteia a ordem dos confrontos, gera as rodadas e trava a lista
+ * Inicia o torneio: sorteia a ordem das partidas, gera as rodadas e trava a lista
  * de participantes. Precisa de pelo menos 2 participantes.
  */
 export const iniciarTorneio = alteracao(function iniciarTorneio(estado: EstadoTorneio, aleatorio: Aleatorio): Resultado {
@@ -632,7 +693,7 @@ export const desmarcarWODoMataMata = alteracao(function desmarcarWODoMataMata(es
  * partida seguinte, o que só é aceito enquanto aquela ainda não tem placar.
  */
 export const apagarPlacarDoMataMata = alteracao(function apagarPlacarDoMataMata(estado: EstadoTorneio, partidaId: string): Resultado {
-  return alterarChave(estado, (chave) => semResultado(chave, partidaId));
+  return alterarChave(estado, (chave) => semPlacar(chave, partidaId));
 });
 
 export function rodadas(estado: EstadoTorneio): readonly Rodada[] {
@@ -648,7 +709,7 @@ export function rodadas(estado: EstadoTorneio): readonly Rodada[] {
  * grupos e mata-mata. Enquanto um desempate está pendente, os empatados dividem a posição.
  */
 export function gruposDoTorneio(estado: EstadoTorneio): GrupoComClassificacao[] {
-  return gruposDesempatados(estado).map(({ grupo, classificacao, desempates }) => ({
+  return gruposComDesempates(estado).map(({ grupo, classificacao, desempates }) => ({
     letra: grupo.letra,
     participantes: grupo.participantes,
     classificacao,
@@ -665,15 +726,16 @@ export function rodadasDosGrupos(estado: EstadoTorneio): RodadaDosGrupos[] {
 }
 
 /**
- * A chave provisória: os confrontos da 1ª fase do mata-mata com quem estaria
- * classificado se a fase de grupos acabasse agora (os 2 primeiros de cada grupo na
- * classificação atual), no cruzamento estilo Copa e na ordem da chave. Vazia fora dos
+ * A chave provisória: as fases do mata-mata, já nomeadas e com as partidas numeradas, com
+ * quem estaria classificado se a fase de grupos acabasse agora (os 2 primeiros de cada
+ * grupo na classificação atual) nas partidas da 1ª fase, no cruzamento estilo Copa e na
+ * ordem da chave; nas fases seguintes, de que partida vem cada lado. Vazia fora dos
  * grupos e mata-mata, antes de iniciar e depois do encerramento da fase de grupos.
  */
-export function chaveProvisoria(estado: EstadoTorneio): ConfrontoDaChave[] {
+export function chaveProvisoria(estado: EstadoTorneio): FaseDaChaveProvisoria[] {
   if (estado.formato !== "grupos-e-mata-mata" || estado.grupos.length === 0) return [];
   if (faseDeGruposEncerrada(estado)) return [];
-  return chaveDosGrupos(gruposDoTorneio(estado));
+  return fasesDaChaveProvisoria(vagasDaChaveDosGrupos(gruposDoTorneio(estado)));
 }
 
 /** Nos grupos e mata-mata, a fase de grupos foi encerrada: o mata-mata já foi montado. */
@@ -709,7 +771,7 @@ export const encerrarFaseDeGrupos = alteracao(function encerrarFaseDeGrupos(esta
       "A fase de grupos só pode ser encerrada quando todas as partidas dos grupos têm placar e não há desempate pendente.",
     );
   }
-  const ordem = chaveDosGrupos(gruposDoTorneio(estado)).flatMap((c) => [c.primeiro.participanteId, c.segundo.participanteId]);
+  const ordem = vagasDaChaveDosGrupos(gruposDoTorneio(estado)).map((v) => v.participanteId);
   return sucesso({ ...estado, chave: montarChave(ordem) });
 });
 
@@ -719,10 +781,6 @@ function todasAsPartidas(estado: EstadoTorneio): Partida[] {
 }
 
 // ── Placares ─────────────────────────────────────────────────────────────
-
-function golsValidos(gols: number): boolean {
-  return Number.isInteger(gols) && gols >= 0;
-}
 
 /** Aplica uma mudança a uma partida do torneio em andamento, validando que ela existe. */
 function alterarPartida(
@@ -747,22 +805,6 @@ function alterarPartida(
   });
 }
 
-const GOLS_INVALIDOS: ErroDeRegra = {
-  codigo: "placar-invalido",
-  mensagem: "Os gols precisam ser números inteiros, de 0 para cima.",
-};
-
-/** Num W.O., a vitória é do adversário de quem não jogou. */
-function validarPlacarDoWO(partida: Partida, ausenteId: string, placar: Placar): ErroDeRegra | null {
-  if (!golsValidos(placar.primeiro) || !golsValidos(placar.segundo)) return GOLS_INVALIDOS;
-  const [golsAusente, golsAdversario] =
-    partida.primeiro === ausenteId ? [placar.primeiro, placar.segundo] : [placar.segundo, placar.primeiro];
-  if (golsAdversario <= golsAusente) {
-    return { codigo: "placar-invalido", mensagem: "No W.O., o placar precisa dar a vitória ao adversário de quem não jogou." };
-  }
-  return null;
-}
-
 /**
  * Lança ou corrige o placar de uma partida, em qualquer ordem. Empates são aceitos.
  * A partida fica normal: se era W.O., deixa de ser.
@@ -780,11 +822,6 @@ export const lancarPlacar = alteracao(function lancarPlacar(
     wo: null,
   }));
 });
-
-/** O placar sugerido para um W.O.: 3 x 0 para o adversário de quem não jogou. */
-export function placarPadraoDoWO(partida: { primeiro: string | null }, ausenteId: string): Placar {
-  return partida.primeiro === ausenteId ? { primeiro: 0, segundo: 3 } : { primeiro: 3, segundo: 0 };
-}
 
 /**
  * Marca a partida como W.O. de quem não jogou. Sem gols informados, usa o placar padrão
@@ -908,204 +945,6 @@ function desempatarPorConfronto(
   return resultado;
 }
 
-// ── Desempate de uma posição ─────────────────────────────────────────────
-//
-// O mecanismo de desempate recebe uma classificação (só pelos critérios), a posição a
-// decidir e o desempate guardado para ela. Quem chama garante que todas as partidas que
-// contam para essa classificação já têm placar; antes disso, passa uma classificação vazia.
-
-/** Ids empatados em todos os critérios na posição dada, ou [] se ninguém divide essa posição. */
-function empatadosNaPosicao(linhas: readonly LinhaClassificacao[], posicao: number): string[] {
-  const naPosicao = linhas.filter((l) => l.posicao === posicao);
-  return naPosicao.length >= 2 ? naPosicao.map((l) => l.participanteId) : [];
-}
-
-/** O desempate guardado, se ainda corresponde à posição e aos empatados de agora (um placar corrigido pode desfazê-lo). */
-function desempateValido(
-  guardado: DesempateDePosicao | null,
-  posicao: number,
-  empatados: readonly string[],
-): DesempateDePosicao | null {
-  if (!guardado || guardado.posicao !== posicao) return null;
-  const mesmos =
-    guardado.empatados.length === empatados.length && guardado.empatados.every((id, i) => id === empatados[i]);
-  return mesmos ? guardado : null;
-}
-
-/** Se o desempate guardado ainda corresponde ao empate na sua posição da classificação dada. */
-function desempateAindaVale(linhas: readonly LinhaClassificacao[], guardado: DesempateDePosicao): boolean {
-  return desempateValido(guardado, guardado.posicao, empatadosNaPosicao(linhas, guardado.posicao)) !== null;
-}
-
-/**
- * A situação de uma posição da classificação dada, com o desempate guardado para ela.
- * Só há desempate quando dois ou mais estão empatados em todos os critérios nessa posição.
- */
-function situacaoNaPosicao(
-  linhas: readonly LinhaClassificacao[],
-  posicao: number,
-  guardado: DesempateDePosicao | null,
-): SituacaoDoDesempate {
-  const empatados = empatadosNaPosicao(linhas, posicao);
-  if (empatados.length === 0) return { tipo: "sem-empate" };
-  const desempate = desempateValido(guardado, posicao, empatados);
-  if (!desempate) return { tipo: "aguardando-escolha", empatados };
-  if (desempate.escolha === "posicao-dividida") {
-    return { tipo: "resolvido", escolha: "posicao-dividida", empatados, campeoes: empatados, partidas: [] };
-  }
-  const { partidas } = desempate;
-  if (partidas.length === 0) return { tipo: "aguardando-sorteio", empatados };
-  const vencedores = partidas.map(vencedorDoDesempate);
-  // Cada partida elimina um: com n empatados, o desempate termina depois de n - 1 partidas.
-  const completo = partidas.length === empatados.length - 1;
-  if (!completo || vencedores.some((v) => v === null)) return { tipo: "em-disputa", empatados, partidas };
-  // A última partida é a que decide a posição (a final, num mata-mata).
-  const vencedor = vencedores[vencedores.length - 1]!;
-  return { tipo: "resolvido", escolha: "partida-de-desempate", empatados, campeoes: [vencedor], partidas };
-}
-
-/**
- * Aplica à classificação um desempate resolvido por partida de desempate: ela só define
- * a posição decidida, então o vencedor fica com ela e os demais empatados, com a seguinte.
- */
-function aplicarDesempate(
-  linhas: LinhaClassificacao[],
-  posicao: number,
-  situacao: SituacaoDoDesempate,
-): LinhaClassificacao[] {
-  if (situacao.tipo !== "resolvido" || situacao.escolha !== "partida-de-desempate") return linhas;
-  const vencedor = situacao.campeoes[0];
-  const empatados = new Set(situacao.empatados);
-  for (const linha of linhas) {
-    if (empatados.has(linha.participanteId)) linha.posicao = linha.participanteId === vencedor ? posicao : posicao + 1;
-  }
-  return [...linhas].sort((a, b) => a.posicao - b.posicao);
-}
-
-/**
- * Um desempate novo para os empatados numa posição. Com dois empatados e a partida de
- * desempate, a partida é entre eles; com três ou mais, o sorteio de desempate monta o mata-mata.
- */
-function novoDesempate(
-  posicao: number,
-  empatados: readonly string[],
-  escolha: EscolhaDeDesempate,
-  prefixo = "",
-): DesempateDePosicao {
-  const partidas: PartidaDeDesempate[] =
-    escolha === "partida-de-desempate" && empatados.length === 2
-      ? [{ id: `${prefixo}d1`, primeiro: empatados[0]!, segundo: empatados[1]!, placar: null, penaltis: null }]
-      : [];
-  return { posicao, escolha, empatados: [...empatados], partidas, sorteio: null };
-}
-
-/**
- * O sorteio de desempate: sorteia a ordem dos empatados e monta o mata-mata. O resultado fica guardado.
- * prefixo: vai à frente dos ids das partidas, para que sejam únicos quando há vários desempates.
- */
-function sortearMataMata<D extends DesempateDePosicao>(desempate: D, aleatorio: Aleatorio, prefixo = ""): D {
-  const sorteio = embaralhar(desempate.empatados, aleatorio);
-  return { ...desempate, sorteio, partidas: montarMataMata(sorteio, [], prefixo) };
-}
-
-/** Se o placar empatar, os pênaltis são obrigatórios e não podem empatar. */
-function validarPlacarDoDesempate(golsPrimeiro: number, golsSegundo: number, penaltis: Placar | null): ErroDeRegra | null {
-  if (!golsValidos(golsPrimeiro) || !golsValidos(golsSegundo)) return GOLS_INVALIDOS;
-  if (golsPrimeiro !== golsSegundo) return null;
-  if (!penaltis) {
-    return { codigo: "penaltis-obrigatorios", mensagem: "Empate na partida de desempate: lance o placar dos pênaltis." };
-  }
-  if (!golsValidos(penaltis.primeiro) || !golsValidos(penaltis.segundo)) {
-    return { codigo: "placar-invalido", mensagem: "Os pênaltis precisam ser números inteiros, de 0 para cima." };
-  }
-  if (penaltis.primeiro === penaltis.segundo) {
-    return { codigo: "penaltis-empatados", mensagem: "Os pênaltis não podem terminar empatados: alguém precisa vencer." };
-  }
-  return null;
-}
-
-/**
- * Registra um placar já validado numa partida do desempate (que precisa existir nele).
- * Se não empatou, os pênaltis são ignorados. No mata-mata do sorteio, o vencedor avança:
- * monta a fase seguinte ou corrige as já montadas.
- */
-function comPlacarNoDesempate<D extends DesempateDePosicao>(
-  desempate: D,
-  partidaId: string,
-  placar: Placar,
-  penaltis: Placar | null,
-  prefixo = "",
-): D {
-  const empatou = placar.primeiro === placar.segundo;
-  const partidas = desempate.partidas.map((p) =>
-    p.id === partidaId ? { ...p, placar: { ...placar }, penaltis: empatou && penaltis ? { ...penaltis } : null } : p,
-  );
-  return { ...desempate, partidas: desempate.sorteio ? montarMataMata(desempate.sorteio, partidas, prefixo) : partidas };
-}
-
-/** O vencedor de uma partida de desempate, no placar ou nos pênaltis; null se ainda não foi jogada. */
-function vencedorDoDesempate(partida: PartidaDeDesempate): string | null {
-  const decisivo = partida.placar && partida.placar.primeiro === partida.placar.segundo ? partida.penaltis : partida.placar;
-  if (!decisivo || decisivo.primeiro === decisivo.segundo) return null;
-  return decisivo.primeiro > decisivo.segundo ? partida.primeiro : partida.segundo;
-}
-
-/**
- * As partidas do mata-mata, a partir da ordem sorteada e das partidas já guardadas.
- * Em cada fase, os participantes se enfrentam aos pares, na ordem; quem sobra sem par
- * espera e entra primeiro na fase seguinte. Uma fase só é montada quando a anterior
- * terminou. Partidas cujos participantes mudaram (placar corrigido) voltam sem placar.
- */
-function montarMataMata(
-  sorteio: readonly string[],
-  guardadas: readonly PartidaDeDesempate[],
-  prefixo = "",
-): PartidaDeDesempate[] {
-  return fasesDoMataMata(sorteio, guardadas, prefixo).flatMap((f) => f.partidas);
-}
-
-function fasesDoMataMata(
-  sorteio: readonly string[],
-  guardadas: readonly PartidaDeDesempate[],
-  prefixo = "",
-): FaseDoMataMata[] {
-  const fases: FaseDoMataMata[] = [];
-  let montadas = 0;
-  let vivos = [...sorteio];
-  while (vivos.length >= 2) {
-    const partidas: PartidaDeDesempate[] = [];
-    for (let i = 0; i + 1 < vivos.length; i += 2) {
-      const id = `${prefixo}d${montadas + partidas.length + 1}`;
-      const [primeiro, segundo] = [vivos[i]!, vivos[i + 1]!];
-      const anterior = guardadas.find((p) => p.id === id);
-      const mesma = anterior && anterior.primeiro === primeiro && anterior.segundo === segundo;
-      partidas.push(mesma ? anterior : { id, primeiro, segundo, placar: null, penaltis: null });
-    }
-    const espera = vivos.length % 2 === 1 ? vivos[vivos.length - 1]! : null;
-    fases.push({ numero: fases.length + 1, partidas, espera });
-    montadas += partidas.length;
-    const vencedores = partidas.map(vencedorDoDesempate);
-    if (vencedores.some((v) => v === null)) break;
-    vivos = [...(espera ? [espera] : []), ...(vencedores as string[])];
-  }
-  return fases;
-}
-
-/** Uma fase do mata-mata do sorteio de desempate. */
-export interface FaseDoMataMata {
-  numero: number;
-  partidas: PartidaDeDesempate[];
-  /** Quem ficou sem par nesta fase e espera na seguinte; null se ninguém. */
-  espera: string | null;
-}
-
-/** O desempate já tem partidas montadas: em disputa ou resolvido (com posição dividida, sem partidas). */
-export function desempateEmAndamentoOuResolvido(
-  situacao: SituacaoDoDesempate,
-): situacao is Extract<SituacaoDoDesempate, { tipo: "em-disputa" | "resolvido" }> {
-  return situacao.tipo === "em-disputa" || situacao.tipo === "resolvido";
-}
-
 // ── Desempate do 1º lugar dos pontos corridos ────────────────────────────
 
 /** Nos pontos corridos, o desempate decide o 1º lugar. */
@@ -1159,14 +998,14 @@ export const sortearDesempate = alteracao(function sortearDesempate(estado: Esta
   if (situacao.tipo !== "aguardando-sorteio" || !estado.desempate) {
     return falha("sem-sorteio-pendente", "Não há sorteio de desempate a fazer.");
   }
-  return sucesso({ ...estado, desempate: sortearMataMata(estado.desempate, aleatorio) });
+  return sucesso({ ...estado, desempate: comSorteio(estado.desempate, embaralhar(estado.desempate.empatados, aleatorio)) });
 });
 
 /**
  * O resultado do sorteio de desempate, para mostrar na página: a ordem sorteada e as
  * fases do mata-mata já montadas. null se não houve sorteio (ou ele deixou de valer).
  */
-export function sorteioDoDesempate(estado: EstadoTorneio): { ordem: string[]; fases: FaseDoMataMata[] } | null {
+export function sorteioDoDesempate(estado: EstadoTorneio): { ordem: string[]; fases: FaseDoSorteioDeDesempate[] } | null {
   const situacao = situacaoDoDesempate(estado);
   const sorteio = estado.desempate?.sorteio;
   if (!sorteio || !desempateEmAndamentoOuResolvido(situacao)) return null;
@@ -1197,93 +1036,23 @@ export const lancarPlacarDoDesempate = alteracao(function lancarPlacarDoDesempat
 
 // ── Desempate nos grupos ─────────────────────────────────────────────────
 //
-// Num grupo, o empate em tudo que decide o cruzamento (1º e 2º) ou quem avança (2º e 3º)
-// vai obrigatoriamente para partida de desempate (com sorteio de desempate se forem 3 ou
-// mais). Os demais empates ficam como posição dividida. Com 3 ou mais empatados no 1º
-// lugar, o desempate do 1º só define o 1º: os que sobram, empatados no 2º, têm o seu.
-
-/** Um desempate de grupo guardado: o desempate de uma posição, com a letra do grupo. */
-export interface DesempateDeGrupo extends DesempateDePosicao {
-  grupo: string;
-}
-
-/** A situação de um desempate de grupo, para mostrar na página e decidir o que falta. */
-export interface DesempateDoGrupo {
-  grupo: string;
-  /** 1: decide o 1º e o 2º (cruzamento). 2: decide o 2º e o 3º (quem avança). */
-  posicao: number;
-  /** Nunca "sem-empate" nem "aguardando-escolha": nos grupos a partida de desempate é obrigatória. */
-  situacao: SituacaoDoDesempate;
-  /** O sorteio de desempate (3 ou mais empatados), com as fases já montadas; null sem sorteio. */
-  sorteio: { ordem: string[]; fases: FaseDoMataMata[] } | null;
-}
-
-/** As posições de um grupo cujo empate precisa ser decidido em campo. */
-const POSICOES_DECIDIDAS_NO_GRUPO = [1, 2] as const;
-
-/** Vai à frente dos ids das partidas de desempate de um grupo, para que sejam únicos no torneio. */
-function prefixoNoGrupo(grupo: string, posicao: number): string {
-  return `${grupo}${posicao}-`;
-}
-
-/** Um desempate de grupo valendo agora: o guardado, ou um novo derivado do empate atual. */
-interface DesempateVigente {
-  vigente: DesempateDeGrupo;
-  situacao: SituacaoDoDesempate;
-}
-
-/**
- * Aplica os desempates à classificação por critérios de um grupo completo, posição por
- * posição. O desempate do 2º só é considerado depois que o do 1º estiver resolvido.
- */
-function desempatarGrupo(
-  grupo: GrupoPorCriterios,
-  guardados: readonly DesempateDeGrupo[],
-): { classificacao: LinhaClassificacao[]; desempates: DesempateVigente[] } {
-  let linhas = grupo.classificacao;
-  const desempates: DesempateVigente[] = [];
-  if (!grupo.completo) return { classificacao: linhas, desempates };
-  for (const posicao of POSICOES_DECIDIDAS_NO_GRUPO) {
-    const empatados = empatadosNaPosicao(linhas, posicao);
-    if (empatados.length === 0) continue;
-    const guardado = guardados.find((d) => d.grupo === grupo.letra && d.posicao === posicao) ?? null;
-    const vigente: DesempateDeGrupo = (desempateValido(guardado, posicao, empatados) as DesempateDeGrupo | null) ?? {
-      ...novoDesempate(posicao, empatados, "partida-de-desempate", prefixoNoGrupo(grupo.letra, posicao)),
-      grupo: grupo.letra,
-    };
-    const situacao = situacaoNaPosicao(linhas, posicao, vigente);
-    desempates.push({ vigente, situacao });
-    linhas = aplicarDesempate(linhas, posicao, situacao);
-    if (situacao.tipo !== "resolvido") break;
-  }
-  return { classificacao: linhas, desempates };
-}
+// As regras dos desempates dos grupos ficam em grupos.ts; aqui, as consultas e as
+// operações sobre o estado do torneio.
 
 /** Cada grupo, com a classificação por critérios e os desempates que valem agora. */
-function gruposDesempatados(estado: EstadoTorneio) {
+function gruposComDesempates(estado: EstadoTorneio): GrupoDesempatado[] {
   const porCriterios = gruposComClassificacao(
     estado.grupos,
     estado.participantes,
     estado.status === "inscricoes" ? [] : todasAsPartidas(estado),
     classificarPorCriterios,
   );
-  return porCriterios.map((grupo) => ({ grupo, ...desempatarGrupo(grupo, estado.desempatesDosGrupos) }));
-}
-
-function paraMostrar({ vigente, situacao }: DesempateVigente): DesempateDoGrupo {
-  const sorteio =
-    vigente.sorteio && desempateEmAndamentoOuResolvido(situacao)
-      ? {
-          ordem: [...vigente.sorteio],
-          fases: fasesDoMataMata(vigente.sorteio, situacao.partidas, prefixoNoGrupo(vigente.grupo, vigente.posicao)),
-        }
-      : null;
-  return { grupo: vigente.grupo, posicao: vigente.posicao, situacao, sorteio };
+  return gruposDesempatados(porCriterios, estado.desempatesDosGrupos);
 }
 
 /** Os desempates de todos os grupos (pendentes ou resolvidos), na ordem dos grupos e das posições. */
 export function desempatesDosGrupos(estado: EstadoTorneio): DesempateDoGrupo[] {
-  return gruposDesempatados(estado).flatMap((g) => g.desempates.map(paraMostrar));
+  return gruposComDesempates(estado).flatMap((g) => g.desempates.map(paraMostrar));
 }
 
 /** Se algum grupo tem desempate ainda não resolvido (falta sorteio ou placar de partida de desempate). */
@@ -1300,7 +1069,7 @@ function guardarDesempateDoGrupo(estado: EstadoTorneio, desempate: DesempateDeGr
 /** Apaga os desempates de grupo guardados que não correspondem mais a um empate atual. */
 function descartarDesempatesDosGruposObsoletos(estado: EstadoTorneio): EstadoTorneio {
   if (estado.desempatesDosGrupos.length === 0) return estado;
-  const vigentes = new Set(gruposDesempatados(estado).flatMap((g) => g.desempates.map((d) => d.vigente)));
+  const vigentes = new Set(gruposComDesempates(estado).flatMap((g) => g.desempates.map((d) => d.vigente)));
   const validos = estado.desempatesDosGrupos.filter((d) => vigentes.has(d));
   return validos.length === estado.desempatesDosGrupos.length ? estado : { ...estado, desempatesDosGrupos: validos };
 }
@@ -1313,13 +1082,13 @@ export const sortearDesempateDoGrupo = alteracao(function sortearDesempateDoGrup
   aleatorio: Aleatorio,
 ): Resultado {
   if (faseDeGruposEncerrada(estado)) return { ok: false, erro: FASE_DE_GRUPOS_ENCERRADA };
-  const desempate = gruposDesempatados(estado)
+  const desempate = gruposComDesempates(estado)
     .flatMap((g) => g.desempates)
     .find((d) => d.vigente.grupo === grupo && d.vigente.posicao === posicao);
   if (!desempate || desempate.situacao.tipo !== "aguardando-sorteio") {
     return falha("sem-sorteio-pendente", "Não há sorteio de desempate a fazer nesse grupo.");
   }
-  return sucesso(guardarDesempateDoGrupo(estado, sortearMataMata(desempate.vigente, aleatorio, prefixoNoGrupo(grupo, posicao))));
+  return sucesso(guardarDesempateDoGrupo(estado, comSorteio(desempate.vigente, embaralhar(desempate.vigente.empatados, aleatorio), prefixoNoGrupo(grupo, posicao))));
 });
 
 /**
@@ -1336,7 +1105,7 @@ export const lancarPlacarDoDesempateDoGrupo = alteracao(function lancarPlacarDoD
   if (faseDeGruposEncerrada(estado)) return { ok: false, erro: FASE_DE_GRUPOS_ENCERRADA };
   const invalido = validarPlacarDoDesempate(golsPrimeiro, golsSegundo, penaltis);
   if (invalido) return { ok: false, erro: invalido };
-  const desempate = gruposDesempatados(estado)
+  const desempate = gruposComDesempates(estado)
     .flatMap((g) => g.desempates)
     .find(
       ({ situacao }) => desempateEmAndamentoOuResolvido(situacao) && situacao.partidas.some((p) => p.id === partidaId),
@@ -1347,6 +1116,7 @@ export const lancarPlacarDoDesempateDoGrupo = alteracao(function lancarPlacarDoD
   const prefixo = prefixoNoGrupo(vigente.grupo, vigente.posicao);
   return sucesso(guardarDesempateDoGrupo(estado, comPlacarNoDesempate(vigente, partidaId, placar, penaltis, prefixo)));
 });
+
 
 /** Estatísticas de cada participante, contando só as partidas dadas que já têm placar. */
 function estatisticas(

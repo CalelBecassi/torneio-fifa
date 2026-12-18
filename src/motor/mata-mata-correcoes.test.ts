@@ -221,7 +221,7 @@ describe("correções no mata-mata", () => {
 });
 
 describe("W.O. e correções numa chave com folga", () => {
-  it("com 5 participantes, o W.O. do único jogo da 1ª fase leva o adversário à semifinal contra quem folgou, e a regra de correção vale", () => {
+  it("com 5 participantes, o W.O. da única partida da 1ª fase leva o adversário à semifinal contra quem folgou, e a regra de correção vale", () => {
     let estado = estadoDe(criarTorneio("Copa", { formato: "mata-mata" }));
     for (const nome of ["Ana", "Bruno", "Carla", "Davi", "Eva"]) estado = estadoDe(adicionarParticipante(estado, nome));
     estado = estadoDe(iniciarTorneio(estado, () => 0));

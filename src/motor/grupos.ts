@@ -2,8 +2,28 @@
 // Não é importada fora do motor: tudo passa pela entrada pública, torneio.ts.
 // Só importa tipos de torneio.ts; o que precisa do resto do motor (geração de
 // rodadas, classificação) recebe como parâmetro, para não criar dependência circular.
+// Reaproveita a montagem do mata-mata (mata-mata.ts), para a chave provisória, e o
+// mecanismo de desempate de uma posição (desempate.ts), para os desempates dos grupos.
 
-import type { DesempateDoGrupo, LinhaClassificacao, Participante, Partida, Rodada } from "./torneio";
+import {
+  aplicarDesempate,
+  desempateEmAndamentoOuResolvido,
+  desempateValido,
+  empatadosNaPosicao,
+  fasesDoMataMata,
+  novoDesempate,
+  situacaoNaPosicao,
+  type FaseDoSorteioDeDesempate,
+} from "./desempate";
+import { fasesDe, montarChave } from "./mata-mata";
+import type {
+  DesempateDePosicao,
+  LinhaClassificacao,
+  Participante,
+  Partida,
+  Rodada,
+  SituacaoDoDesempate,
+} from "./torneio";
 
 /** Um grupo sorteado ao iniciar: a letra que o identifica e seus participantes (ids). */
 export interface Grupo {
@@ -136,7 +156,7 @@ export function gruposComClassificacao(
 /**
  * O cruzamento fixo estilo Copa: recebe, por grupo (na ordem das letras), a lista
  * ordenada de classificados e devolve a ordem da chave do mata-mata. Cada par de itens
- * consecutivos é um confronto da 1ª fase, e cada metade da lista é uma metade da chave.
+ * consecutivos é uma partida da 1ª fase, e cada metade da lista é uma metade da chave.
  * Os grupos se cruzam em pares (A com B, C com D…): a metade de cima recebe 1X×2Y e a
  * de baixo 1Y×2X, de modo que os dois classificados de um grupo ficam em metades opostas
  * e só podem se reencontrar na final. Usa os 2 primeiros de cada grupo.
@@ -159,24 +179,144 @@ export interface VagaDaChave {
   participanteId: string;
 }
 
-/** Um confronto da 1ª fase da chave montada a partir dos grupos. */
-export interface ConfrontoDaChave {
-  primeiro: VagaDaChave;
-  segundo: VagaDaChave;
-}
-
 /**
- * Os confrontos da 1ª fase do mata-mata com os 2 primeiros de cada grupo, na ordem da
- * chave (cruzamento estilo Copa): os dois primeiros confrontos se enfrentam na fase
- * seguinte, e assim por diante; a 1ª metade da lista é uma metade da chave.
+ * As vagas do mata-mata com os 2 primeiros de cada grupo, na ordem da chave (cruzamento
+ * estilo Copa): cada par de vagas consecutivas é uma partida da 1ª fase, e a 1ª metade
+ * da lista é uma metade da chave.
  */
-export function chaveDosGrupos(grupos: readonly GrupoComClassificacao[]): ConfrontoDaChave[] {
-  const vagas = cruzamentoDosGrupos(
+export function vagasDaChaveDosGrupos(grupos: readonly GrupoComClassificacao[]): VagaDaChave[] {
+  return cruzamentoDosGrupos(
     grupos.map((g) =>
       g.classificacao.slice(0, 2).map((l, i): VagaDaChave => ({ grupo: g.letra, posicao: i === 0 ? 1 : 2, participanteId: l.participanteId })),
     ),
   );
-  const confrontos: ConfrontoDaChave[] = [];
-  for (let i = 0; i + 1 < vagas.length; i += 2) confrontos.push({ primeiro: vagas[i]!, segundo: vagas[i + 1]! });
-  return confrontos;
+}
+
+/**
+ * Uma partida da chave provisória: na 1ª fase, as vagas vindas dos grupos; nas seguintes,
+ * vagas null e o número da partida cujo vencedor ocupa cada lado.
+ */
+export interface PartidaDaChaveProvisoria {
+  /** O número da partida, contado fase a fase, como na chave do mata-mata. */
+  numero: number;
+  primeiro: VagaDaChave | null;
+  segundo: VagaDaChave | null;
+  /** O número da partida cujo vencedor ocupa este lado; null na 1ª fase. */
+  origemDoPrimeiro: number | null;
+  origemDoSegundo: number | null;
+}
+
+/** Uma fase da chave provisória, com o mesmo nome que terá no mata-mata. */
+export interface FaseDaChaveProvisoria {
+  nome: string;
+  partidas: PartidaDaChaveProvisoria[];
+}
+
+/**
+ * A chave provisória: o mata-mata que seria montado com as vagas dadas (já na ordem da
+ * chave), com as fases nomeadas e as partidas numeradas como na chave de verdade.
+ */
+export function fasesDaChaveProvisoria(vagas: readonly VagaDaChave[]): FaseDaChaveProvisoria[] {
+  if (vagas.length === 0) return [];
+  const porId = new Map(vagas.map((v) => [v.participanteId, v]));
+  const vagaDe = (id: string | null) => (id === null ? null : porId.get(id) ?? null);
+  // A montagem do mata-mata, sem placares: só a 1ª fase tem participantes definidos.
+  return fasesDe(montarChave(vagas.map((v) => v.participanteId))).map((fase) => ({
+    nome: fase.nome,
+    partidas: fase.partidas.map((p) => ({
+      numero: p.numero,
+      primeiro: vagaDe(p.primeiro),
+      segundo: vagaDe(p.segundo),
+      origemDoPrimeiro: p.origemDoPrimeiro,
+      origemDoSegundo: p.origemDoSegundo,
+    })),
+  }));
+}
+
+// ── Desempate nos grupos ─────────────────────────────────────────────────
+//
+// Num grupo, o empate em tudo que decide o cruzamento (1º e 2º) ou quem avança (2º e 3º)
+// vai obrigatoriamente para partida de desempate (com sorteio de desempate se forem 3 ou
+// mais). Os demais empates ficam como posição dividida. Com 3 ou mais empatados no 1º
+// lugar, o desempate do 1º só define o 1º: os que sobram, empatados no 2º, têm o seu.
+
+/** Um desempate de grupo guardado: o desempate de uma posição, com a letra do grupo. */
+export interface DesempateDeGrupo extends DesempateDePosicao {
+  grupo: string;
+}
+
+/** A situação de um desempate de grupo, para mostrar na página e decidir o que falta. */
+export interface DesempateDoGrupo {
+  grupo: string;
+  /** 1: decide o 1º e o 2º (cruzamento). 2: decide o 2º e o 3º (quem avança). */
+  posicao: number;
+  /** Nunca "sem-empate" nem "aguardando-escolha": nos grupos a partida de desempate é obrigatória. */
+  situacao: SituacaoDoDesempate;
+  /** O sorteio de desempate (3 ou mais empatados), com as fases já montadas; null sem sorteio. */
+  sorteio: { ordem: string[]; fases: FaseDoSorteioDeDesempate[] } | null;
+}
+
+/** As posições de um grupo cujo empate precisa ser decidido em campo. */
+const POSICOES_DECIDIDAS_NO_GRUPO = [1, 2] as const;
+
+/** Vai à frente dos ids das partidas de desempate de um grupo, para que sejam únicos no torneio. */
+export function prefixoNoGrupo(grupo: string, posicao: number): string {
+  return `${grupo}${posicao}-`;
+}
+
+/** Um desempate de grupo valendo agora: o guardado, ou um novo derivado do empate atual. */
+export interface DesempateVigente {
+  vigente: DesempateDeGrupo;
+  situacao: SituacaoDoDesempate;
+}
+
+/** Um grupo com a classificação por critérios, a classificação já desempatada e os desempates que valem agora. */
+export interface GrupoDesempatado {
+  grupo: GrupoPorCriterios;
+  classificacao: LinhaClassificacao[];
+  desempates: DesempateVigente[];
+}
+
+/**
+ * Aplica os desempates à classificação por critérios de um grupo completo, posição por
+ * posição. O desempate do 2º só é considerado depois que o do 1º estiver resolvido.
+ */
+function desempatarGrupo(grupo: GrupoPorCriterios, guardados: readonly DesempateDeGrupo[]): GrupoDesempatado {
+  let linhas = grupo.classificacao;
+  const desempates: DesempateVigente[] = [];
+  if (!grupo.completo) return { grupo, classificacao: linhas, desempates };
+  for (const posicao of POSICOES_DECIDIDAS_NO_GRUPO) {
+    const empatados = empatadosNaPosicao(linhas, posicao);
+    if (empatados.length === 0) continue;
+    const guardado = guardados.find((d) => d.grupo === grupo.letra && d.posicao === posicao) ?? null;
+    const vigente: DesempateDeGrupo = (desempateValido(guardado, posicao, empatados) as DesempateDeGrupo | null) ?? {
+      ...novoDesempate(posicao, empatados, "partida-de-desempate", prefixoNoGrupo(grupo.letra, posicao)),
+      grupo: grupo.letra,
+    };
+    const situacao = situacaoNaPosicao(linhas, posicao, vigente);
+    desempates.push({ vigente, situacao });
+    linhas = aplicarDesempate(linhas, posicao, situacao);
+    if (situacao.tipo !== "resolvido") break;
+  }
+  return { grupo, classificacao: linhas, desempates };
+}
+
+/** Cada grupo, com a classificação por critérios e os desempates guardados aplicados (ou derivados do empate atual). */
+export function gruposDesempatados(
+  porCriterios: readonly GrupoPorCriterios[],
+  guardados: readonly DesempateDeGrupo[],
+): GrupoDesempatado[] {
+  return porCriterios.map((grupo) => desempatarGrupo(grupo, guardados));
+}
+
+/** Um desempate de grupo valendo agora, como a página o mostra. */
+export function paraMostrar({ vigente, situacao }: DesempateVigente): DesempateDoGrupo {
+  const sorteio =
+    vigente.sorteio && desempateEmAndamentoOuResolvido(situacao)
+      ? {
+          ordem: [...vigente.sorteio],
+          fases: fasesDoMataMata(vigente.sorteio, situacao.partidas, prefixoNoGrupo(vigente.grupo, vigente.posicao)),
+        }
+      : null;
+  return { grupo: vigente.grupo, posicao: vigente.posicao, situacao, sorteio };
 }

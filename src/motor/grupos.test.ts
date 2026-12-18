@@ -189,8 +189,8 @@ describe.each([
       const ids = grupo.participantes;
       for (let i = 0; i < ids.length; i++) {
         for (let j = i + 1; j < ids.length; j++) {
-          const jogos = todas.filter((p) => chaveDoPar(p.primeiro, p.segundo) === chaveDoPar(ids[i]!, ids[j]!));
-          expect(jogos).toHaveLength(vezes);
+          const doPar = todas.filter((p) => chaveDoPar(p.primeiro, p.segundo) === chaveDoPar(ids[i]!, ids[j]!));
+          expect(doPar).toHaveLength(vezes);
         }
       }
     }
