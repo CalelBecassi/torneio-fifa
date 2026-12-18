@@ -50,8 +50,11 @@ export interface Rodada {
 /** turno-unico: cada par se enfrenta uma vez. turno-e-returno: cada par se enfrenta duas vezes. */
 export type Modalidade = "turno-unico" | "turno-e-returno";
 
-/** inscricoes: a lista de participantes ainda pode mudar. em-andamento: as rodadas foram geradas. */
-export type Fase = "inscricoes" | "em-andamento";
+/**
+ * inscricoes: a lista de participantes ainda pode mudar. em-andamento: as rodadas foram geradas.
+ * encerrado: o organizador encerrou o torneio; nada mais pode ser alterado.
+ */
+export type Fase = "inscricoes" | "em-andamento" | "encerrado";
 
 /** Estado completo de um torneio, como é guardado e lido. */
 export interface EstadoTorneio {
@@ -131,7 +134,9 @@ export type CodigoDeErro =
   | "placar-invalido"
   | "sem-desempate-pendente"
   | "penaltis-obrigatorios"
-  | "penaltis-empatados";
+  | "penaltis-empatados"
+  | "nao-pode-encerrar"
+  | "torneio-encerrado";
 
 export interface ErroDeRegra {
   codigo: CodigoDeErro;
@@ -148,6 +153,20 @@ function falha(codigo: CodigoDeErro, mensagem: string): Resultado {
 
 function sucesso(estado: EstadoTorneio): Resultado {
   return { ok: true, estado };
+}
+
+/**
+ * Ponto único por onde passa toda operação que altera um torneio: depois do encerramento,
+ * qualquer alteração é recusada antes de chegar à regra da operação. Toda operação nova
+ * exportada pelo motor deve ser declarada com `alteracao(...)` (um teste confere isso).
+ */
+function alteracao<A extends unknown[]>(
+  operacao: (estado: EstadoTorneio, ...args: A) => Resultado,
+): (estado: EstadoTorneio, ...args: A) => Resultado {
+  return (estado, ...args) =>
+    estado.fase === "encerrado"
+      ? falha("torneio-encerrado", "O torneio foi encerrado: nada mais pode ser alterado.")
+      : operacao(estado, ...args);
 }
 
 // ── Torneio ──────────────────────────────────────────────────────────────
@@ -181,7 +200,7 @@ export function lerEstado(guardado: unknown): EstadoTorneio {
     nome: String(bruto.nome ?? ""),
     // Torneios criados antes da escolha de modalidade eram todos de turno único.
     modalidade: bruto.modalidade === "turno-e-returno" ? "turno-e-returno" : "turno-unico",
-    fase: bruto.fase === "em-andamento" ? "em-andamento" : "inscricoes",
+    fase: bruto.fase === "em-andamento" || bruto.fase === "encerrado" ? bruto.fase : "inscricoes",
     participantes,
     proximoIdParticipante: Math.max(bruto.proximoIdParticipante ?? 1, maiorId + 1),
     rodadas: (Array.isArray(bruto.rodadas) ? bruto.rodadas : []).map((rodada) => ({
@@ -269,7 +288,7 @@ function gerarReturno(turno: readonly Rodada[]): Rodada[] {
  * Inicia o torneio: sorteia a ordem dos confrontos, gera as rodadas e trava a lista
  * de participantes. Precisa de pelo menos 2 participantes.
  */
-export function iniciarTorneio(estado: EstadoTorneio, aleatorio: Aleatorio): Resultado {
+export const iniciarTorneio = alteracao(function iniciarTorneio(estado: EstadoTorneio, aleatorio: Aleatorio): Resultado {
   if (estado.fase !== "inscricoes") return falha("torneio-ja-comecou", "O torneio já começou.");
   if (estado.participantes.length < 2) {
     return falha("participantes-insuficientes", "Cadastre pelo menos 2 participantes para iniciar.");
@@ -281,7 +300,7 @@ export function iniciarTorneio(estado: EstadoTorneio, aleatorio: Aleatorio): Res
   const turno = gerarTurno(sorteados);
   const geradas = estado.modalidade === "turno-e-returno" ? [...turno, ...gerarReturno(turno)] : turno;
   return sucesso({ ...estado, fase: "em-andamento", rodadas: geradas });
-}
+});
 
 export function rodadas(estado: EstadoTorneio): readonly Rodada[] {
   return estado.rodadas;
@@ -335,7 +354,7 @@ function validarPlacarDoWO(partida: Partida, ausenteId: string, placar: Placar):
  * Lança ou corrige o placar de uma partida, em qualquer ordem. Empates são aceitos.
  * A partida fica normal: se era W.O., deixa de ser.
  */
-export function lancarPlacar(
+export const lancarPlacar = alteracao(function lancarPlacar(
   estado: EstadoTorneio,
   partidaId: string,
   golsPrimeiro: number,
@@ -349,7 +368,7 @@ export function lancarPlacar(
     placar: { primeiro: golsPrimeiro, segundo: golsSegundo },
     wo: null,
   }));
-}
+});
 
 /** O placar sugerido para um W.O.: 3 x 0 para o adversário de quem não jogou. */
 export function placarPadraoDoWO(partida: Partida, ausenteId: string): Placar {
@@ -360,7 +379,7 @@ export function placarPadraoDoWO(partida: Partida, ausenteId: string): Placar {
  * Marca a partida como W.O. de quem não jogou. Sem gols informados, usa o placar padrão
  * (3 x 0 para o adversário). O W.O. conta na classificação como partida normal.
  */
-export function marcarWO(
+export const marcarWO = alteracao(function marcarWO(
   estado: EstadoTorneio,
   partidaId: string,
   ausenteId: string,
@@ -377,17 +396,17 @@ export function marcarWO(
         : { primeiro: golsPrimeiro, segundo: golsSegundo };
     return validarPlacarDoWO(p, ausenteId, placar) ?? { ...p, wo: ausenteId, placar };
   });
-}
+});
 
 /** Transforma um W.O. em partida normal, mantendo o placar registrado. */
-export function desmarcarWO(estado: EstadoTorneio, partidaId: string): Resultado {
+export const desmarcarWO = alteracao(function desmarcarWO(estado: EstadoTorneio, partidaId: string): Resultado {
   return alterarPartida(estado, partidaId, (p) => ({ ...p, wo: null }));
-}
+});
 
 /** Apaga o placar (e o W.O., se houver), devolvendo a partida ao estado de não jogada. */
-export function apagarPlacar(estado: EstadoTorneio, partidaId: string): Resultado {
+export const apagarPlacar = alteracao(function apagarPlacar(estado: EstadoTorneio, partidaId: string): Resultado {
   return alterarPartida(estado, partidaId, (p) => ({ ...p, placar: null, wo: null }));
-}
+});
 
 // ── Classificação ────────────────────────────────────────────────────────
 
@@ -505,7 +524,7 @@ function desempateValido(estado: EstadoTorneio, empatados: readonly string[]): D
  * O organizador escolhe como resolver o empate no 1º lugar: partida de desempate ou
  * posição dividida. Só vale enquanto a escolha está pendente.
  */
-export function escolherDesempate(estado: EstadoTorneio, escolha: EscolhaDeDesempate): Resultado {
+export const escolherDesempate = alteracao(function escolherDesempate(estado: EstadoTorneio, escolha: EscolhaDeDesempate): Resultado {
   const situacao = situacaoDoDesempate(estado);
   if (situacao.tipo !== "aguardando-escolha") {
     return falha("sem-desempate-pendente", "Não há empate no 1º lugar esperando uma escolha.");
@@ -517,13 +536,13 @@ export function escolherDesempate(estado: EstadoTorneio, escolha: EscolhaDeDesem
       ? [{ id: "d1", primeiro: empatados[0]!, segundo: empatados[1]!, placar: null, penaltis: null }]
       : [];
   return sucesso({ ...estado, desempate: { escolha, empatados, partidas } });
-}
+});
 
 /**
  * Lança ou corrige o placar de uma partida de desempate. Se o placar empatar, os
  * pênaltis são obrigatórios e não podem empatar; se não empatar, são ignorados.
  */
-export function lancarPlacarDoDesempate(
+export const lancarPlacarDoDesempate = alteracao(function lancarPlacarDoDesempate(
   estado: EstadoTorneio,
   partidaId: string,
   golsPrimeiro: number,
@@ -559,7 +578,7 @@ export function lancarPlacarDoDesempate(
       ),
     },
   });
-}
+});
 
 /** Estatísticas de cada participante, contando só as partidas dadas que já têm placar. */
 function estatisticas(
@@ -650,7 +669,7 @@ function validarNome(estado: EstadoTorneio, nome: string, ignorarId?: string): E
 
 const LISTA_TRAVADA = "A lista de participantes não muda depois que o torneio começa.";
 
-export function adicionarParticipante(estado: EstadoTorneio, nome: string): Resultado {
+export const adicionarParticipante = alteracao(function adicionarParticipante(estado: EstadoTorneio, nome: string): Resultado {
   if (estado.fase !== "inscricoes") return falha("torneio-ja-comecou", LISTA_TRAVADA);
   const validado = validarNome(estado, nome);
   if (typeof validado !== "string") return { ok: false, erro: validado };
@@ -660,9 +679,9 @@ export function adicionarParticipante(estado: EstadoTorneio, nome: string): Resu
     participantes: [...estado.participantes, novo],
     proximoIdParticipante: estado.proximoIdParticipante + 1,
   });
-}
+});
 
-export function renomearParticipante(estado: EstadoTorneio, id: string, novoNome: string): Resultado {
+export const renomearParticipante = alteracao(function renomearParticipante(estado: EstadoTorneio, id: string, novoNome: string): Resultado {
   if (estado.fase !== "inscricoes") return falha("torneio-ja-comecou", LISTA_TRAVADA);
   if (!estado.participantes.some((p) => p.id === id)) {
     return falha("participante-inexistente", "Esse participante não existe mais.");
@@ -673,12 +692,45 @@ export function renomearParticipante(estado: EstadoTorneio, id: string, novoNome
     ...estado,
     participantes: estado.participantes.map((p) => (p.id === id ? { ...p, nome: validado } : p)),
   });
-}
+});
 
-export function removerParticipante(estado: EstadoTorneio, id: string): Resultado {
+export const removerParticipante = alteracao(function removerParticipante(estado: EstadoTorneio, id: string): Resultado {
   if (estado.fase !== "inscricoes") return falha("torneio-ja-comecou", LISTA_TRAVADA);
   if (!estado.participantes.some((p) => p.id === id)) {
     return falha("participante-inexistente", "Esse participante não existe mais.");
   }
   return sucesso({ ...estado, participantes: estado.participantes.filter((p) => p.id !== id) });
+});
+
+// ── Encerramento ─────────────────────────────────────────────────────────
+
+/** O torneio pode ser encerrado quando todas as partidas têm placar e o 1º lugar está decidido. */
+export function podeEncerrar(estado: EstadoTorneio): boolean {
+  if (estado.fase !== "em-andamento" || !todasComPlacar(estado)) return false;
+  const { tipo } = situacaoDoDesempate(estado);
+  return tipo === "sem-empate" || tipo === "resolvido";
+}
+
+/** Encerra o torneio. Depois disso, nenhuma alteração é aceita. */
+export const encerrarTorneio = alteracao(function encerrarTorneio(estado: EstadoTorneio): Resultado {
+  if (!podeEncerrar(estado)) {
+    return falha(
+      "nao-pode-encerrar",
+      "O torneio só pode ser encerrado quando todas as partidas têm placar e o 1º lugar está decidido.",
+    );
+  }
+  return sucesso({ ...estado, fase: "encerrado" });
+});
+
+/**
+ * Os campeões anunciados (ids), só depois do encerramento: o 1º colocado, o vencedor
+ * da partida de desempate ou, com posição dividida, todos os empatados no 1º lugar.
+ */
+export function campeoes(estado: EstadoTorneio): string[] {
+  if (estado.fase !== "encerrado") return [];
+  const situacao = situacaoDoDesempate(estado);
+  if (situacao.tipo === "resolvido") return [...situacao.campeoes];
+  return classificacao(estado)
+    .filter((l) => l.posicao === 1)
+    .map((l) => l.participanteId);
 }
