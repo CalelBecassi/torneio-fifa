@@ -911,6 +911,17 @@ function faseDaChave(estado: EstadoTorneio, fase: FaseDaChave): HTMLElement {
     { class: "cartao rodada" },
     el("h3", {}, fase.nome),
     el("ul", { class: "partidas" }, ...fase.partidas.map((partida) => linhaPartidaDaChave(estado, partida))),
+    fase.folgas.length > 0
+      ? el(
+          "p",
+          { class: "folga" },
+          fase.folgas.length === 1 ? "De folga, avança direto: " : "De folga, avançam direto: ",
+          ...fase.folgas.flatMap((id, i) => [
+            ...(i > 0 ? [i === fase.folgas.length - 1 ? " e " : ", "] : []),
+            el("strong", {}, nomeDoParticipante(estado, id)),
+          ]),
+        )
+      : null,
   );
 }
 
