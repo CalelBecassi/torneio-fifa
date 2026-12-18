@@ -25,8 +25,11 @@ export interface ResultadoNaChave {
  * por diante; na fase seguinte, o vencedor do jogo 1 enfrenta o do jogo 2 e assim por diante.
  */
 export interface ChaveDoMataMata {
-  /** Ids dos participantes, na ordem em que ocupam a chave. O tamanho é uma potência de 2. */
-  ordem: string[];
+  /**
+   * Ids dos participantes, na ordem em que ocupam a chave. O tamanho é uma potência de 2;
+   * null é uma vaga vazia: quem está ao lado dela fica de folga na 1ª fase e avança direto.
+   */
+  ordem: (string | null)[];
   /** Um resultado por partida da chave, na ordem dos jogos. */
   partidas: ResultadoNaChave[];
 }
@@ -48,25 +51,65 @@ export interface PartidaDaChave {
   vencedor: string | null;
 }
 
-/** Uma fase do mata-mata, nomeada pelo número de participantes vivos nela. */
+/** Uma fase do mata-mata, nomeada pelo número de vagas dela. */
 export interface FaseDaChave {
   nome: string;
   partidas: PartidaDaChave[];
+  /** Quem está de folga nesta fase e avança direto para a seguinte; só a 1ª fase tem folgas. */
+  folgas: string[];
 }
 
-/** Se o número é uma potência de 2 (2, 4, 8, 16…): só assim a chave fecha sem folgas. */
-export function ehPotenciaDeDois(n: number): boolean {
-  return n >= 2 && (n & (n - 1)) === 0;
+/** O número de vagas da chave: a menor potência de 2 maior ou igual ao número de participantes. */
+function vagasDaChave(participantes: number): number {
+  let vagas = 2;
+  while (vagas < participantes) vagas *= 2;
+  return vagas;
 }
 
-/** Monta a chave a partir da ordem pronta dos participantes, com todas as partidas sem placar. */
-export function montarChave(ordem: readonly string[]): ChaveDoMataMata {
+/**
+ * Os jogos da 1ª fase (contados de 0) que viram folga, espalhados pela chave: primeiro um
+ * em cada confronto da 2ª fase, alternando as metades da chave (ordem de bits invertidos),
+ * para que quem folgou enfrente o vencedor de um jogo; só se as folgas sobrarem, o outro
+ * jogo de cada confronto.
+ */
+function jogosDeFolga(vagas: number, folgas: number): number[] {
+  const confrontos = Math.max(1, vagas / 4);
+  const bits = Math.log2(confrontos);
+  const inverter = (n: number) => {
+    let r = 0;
+    for (let b = 0; b < bits; b++) if (n & (1 << b)) r |= 1 << (bits - 1 - b);
+    return r;
+  };
+  const espalhados = Array.from({ length: confrontos }, (_, i) => inverter(i));
+  return [...espalhados.map((c) => 2 * c), ...espalhados.map((c) => 2 * c + 1)].slice(0, folgas);
+}
+
+/**
+ * Distribui os participantes, já na ordem sorteada, pelas vagas da chave. Quando o número não
+ * é potência de 2, os primeiros da ordem sorteada ficam de folga, nos jogos espalhados pela chave.
+ */
+export function ordemComFolgas(sorteados: readonly string[]): (string | null)[] {
+  const vagas = vagasDaChave(sorteados.length);
+  const deFolga = new Set(jogosDeFolga(vagas, vagas - sorteados.length));
+  const folgas = sorteados.slice(0, deFolga.size);
+  const jogam = sorteados.slice(deFolga.size);
+  const ordem: (string | null)[] = [];
+  for (let jogo = 0; jogo < vagas / 2; jogo++) {
+    if (deFolga.has(jogo)) ordem.push(folgas.shift()!, null);
+    else ordem.push(jogam.shift()!, jogam.shift()!);
+  }
+  return ordem;
+}
+
+/** Monta a chave a partir da ordem pronta (vagas vazias como null), com todas as partidas sem placar. */
+export function montarChave(ordem: readonly (string | null)[]): ChaveDoMataMata {
+  const participantes = ordem.filter((id) => id !== null).length;
   const partidas: ResultadoNaChave[] = [];
-  for (let i = 1; i < ordem.length; i++) partidas.push({ id: `m${i}`, placar: null, penaltis: null });
+  for (let i = 1; i < participantes; i++) partidas.push({ id: `m${i}`, placar: null, penaltis: null });
   return { ordem: [...ordem], partidas };
 }
 
-/** O nome da fase pelo número de partidas: 1 é a final, 2 a semifinal, e assim por diante. */
+/** O nome da fase pelo número de confrontos (jogos e folgas): 1 é a final, 2 a semifinal, e assim por diante. */
 function nomeDaFase(partidas: number): string {
   if (partidas === 1) return "Final";
   if (partidas === 2) return "Semifinal";
@@ -86,17 +129,24 @@ function vencedorDe(primeiro: string | null, segundo: string | null, placar: Gol
 export function fasesDe(chave: ChaveDoMataMata): FaseDaChave[] {
   const fases: FaseDaChave[] = [];
   const resultado = (numero: number) => chave.partidas[numero - 1]!;
-  // Cada lado da fase atual: o participante (se já definido) e o jogo de onde vem.
-  let lados: { participante: string | null; origem: number | null }[] = chave.ordem.map((id) => ({
-    participante: id,
-    origem: null,
-  }));
+  // Cada lado da fase atual: o participante (se já definido), o jogo de onde vem e se é uma vaga vazia (só na 1ª fase).
+  type Lado = { participante: string | null; origem: number | null; vazio: boolean };
+  let lados: Lado[] = chave.ordem.map((id) => ({ participante: id, origem: null, vazio: id === null }));
   let numero = 0;
   while (lados.length >= 2) {
     const partidas: PartidaDaChave[] = [];
+    const folgas: string[] = [];
+    const proximos: Lado[] = [];
     for (let i = 0; i + 1 < lados.length; i += 2) {
-      numero += 1;
       const [a, b] = [lados[i]!, lados[i + 1]!];
+      if (a.vazio || b.vazio) {
+        // Folga: quem está ao lado da vaga vazia avança direto, sem jogo.
+        const quem = a.vazio ? b : a;
+        if (quem.participante !== null) folgas.push(quem.participante);
+        proximos.push({ participante: quem.participante, origem: null, vazio: false });
+        continue;
+      }
+      numero += 1;
       const { id, placar, penaltis } = resultado(numero);
       partidas.push({
         id,
@@ -109,9 +159,10 @@ export function fasesDe(chave: ChaveDoMataMata): FaseDaChave[] {
         penaltis,
         vencedor: vencedorDe(a.participante, b.participante, placar, penaltis),
       });
+      proximos.push({ participante: partidas[partidas.length - 1]!.vencedor, origem: numero, vazio: false });
     }
-    fases.push({ nome: nomeDaFase(partidas.length), partidas });
-    lados = partidas.map((p) => ({ participante: p.vencedor, origem: p.numero }));
+    fases.push({ nome: nomeDaFase(lados.length / 2), partidas, folgas });
+    lados = proximos;
   }
   return fases;
 }

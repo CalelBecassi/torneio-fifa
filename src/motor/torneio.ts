@@ -17,9 +17,9 @@ import {
 import {
   campeaoDe,
   comPlacar,
-  ehPotenciaDeDois,
   fasesDe,
   montarChave,
+  ordemComFolgas,
   type ChaveDoMataMata,
   type FaseDaChave,
 } from "./mata-mata";
@@ -204,7 +204,6 @@ export type CodigoDeErro =
   | "participante-inexistente"
   | "torneio-ja-comecou"
   | "participantes-insuficientes"
-  | "chave-sem-folgas"
   | "partida-indefinida"
   | "partida-seguinte-jogada"
   | "numero-de-grupos-invalido"
@@ -508,15 +507,12 @@ export const iniciarTorneio = alteracao(function iniciarTorneio(estado: EstadoTo
     return falha("participantes-insuficientes", mensagemDoMinimo(estado, minimo));
   }
   if (estado.formato === "mata-mata") {
-    // Folgas (número de participantes que não é potência de 2) ainda não existem.
-    if (!ehPotenciaDeDois(estado.participantes.length)) {
-      return falha("chave-sem-folgas", "Por enquanto, o mata-mata precisa de 4, 8, 16 ou 32 participantes.");
-    }
+    // O sorteio decide a ordem e, com ela, quem fica de folga quando o número não é potência de 2.
     const sorteados = embaralhar(
       estado.participantes.map((p) => p.id),
       aleatorio,
     );
-    return sucesso({ ...estado, status: "em-andamento", chave: montarChave(sorteados) });
+    return sucesso({ ...estado, status: "em-andamento", chave: montarChave(ordemComFolgas(sorteados)) });
   }
   const sorteados = embaralhar(
     estado.participantes.map((p) => p.id),
