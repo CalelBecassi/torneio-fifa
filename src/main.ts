@@ -8,10 +8,13 @@ import {
   campeoes,
   chaveProvisoria,
   decidirDisputaDoTerceiro,
+  encerrarFaseDeGrupos,
   encerrarTorneio,
+  faseDeGruposEncerrada,
   podeEncerrar,
   podio,
   situacaoDoTerceiroLugar,
+  podeEncerrarFaseDeGrupos,
   classificacao,
   criarNovoTorneio,
   criarTorneio,
@@ -444,8 +447,16 @@ async function aoIniciarTorneio(): Promise<void> {
   await alterarTorneio((estado) => iniciarTorneio(estado, Math.random), { editandoId: null });
 }
 
+async function aoEncerrarFaseDeGrupos(): Promise<void> {
+  const confirmou = window.confirm(
+    "Encerrar a fase de grupos?\n\nO mata-mata será montado com os 2 primeiros de cada grupo e os placares e desempates dos grupos não poderão mais ser alterados.",
+  );
+  if (!confirmou) return;
+  await alterarTorneio(encerrarFaseDeGrupos, EDITORES_FECHADOS, undefined, "erroEncerramento");
+}
+
 async function aoEncerrarTorneio(): Promise<void> {
-  const mataMata = tela.torneio !== null && formatoDoTorneio(tela.torneio.estado) === "mata-mata";
+  const mataMata = tela.torneio !== null && formatoDoTorneio(tela.torneio.estado) !== "pontos-corridos";
   const confirmou = window.confirm(
     mataMata
       ? "Encerrar o torneio?\n\nO campeão será anunciado e nenhum placar poderá mais ser alterado."
@@ -551,13 +562,16 @@ function conteudo(): HTMLElement {
     main.append(tela.sessao ? formularioDeCriacao() : vazio("O organizador ainda não criou o torneio."));
   } else {
     const estado = tela.torneio.estado;
-    if (statusDoTorneio(estado) !== "inscricoes" && formatoDoTorneio(estado) === "mata-mata") {
+    const noMataMata = formatoDoTorneio(estado) === "mata-mata" || faseDeGruposEncerrada(estado);
+    if (statusDoTorneio(estado) !== "inscricoes" && noMataMata) {
       if (statusDoTorneio(estado) === "encerrado") main.append(secaoCampeao(estado));
       const novoTorneio = secaoNovoTorneio(estado);
       if (novoTorneio) main.append(novoTorneio);
       const encerramento = secaoEncerramento(estado);
       if (encerramento) main.append(encerramento);
       main.append(secaoMataMata(estado));
+      // Depois do mata-mata, as classificações finais dos grupos e as rodadas, só para consulta.
+      if (formatoDoTorneio(estado) === "grupos-e-mata-mata") main.append(...secaoGrupos(estado), secaoRodadas(estado));
     } else if (statusDoTorneio(estado) !== "inscricoes") {
       if (statusDoTorneio(estado) === "encerrado") main.append(secaoCampeao(estado));
       const novoTorneio = secaoNovoTorneio(estado);
@@ -567,7 +581,7 @@ function conteudo(): HTMLElement {
       else main.append(secaoClassificacao(classificacao(estado), "Classificação"));
       const desempate = secaoDesempate(estado);
       if (desempate) main.append(desempate);
-      const encerramento = secaoEncerramento(estado);
+      const encerramento = secaoEncerramento(estado) ?? secaoEncerramentoDaFaseDeGrupos(estado);
       if (encerramento) main.append(encerramento);
       main.append(secaoRodadas(estado));
     } else {
@@ -595,7 +609,7 @@ function secaoGrupos(estado: EstadoTorneio): HTMLElement[] {
 /** Um desempate de grupo: quem empatou, o sorteio (se 3 ou mais), as partidas e o resultado. */
 function blocoDesempateDoGrupo(estado: EstadoTorneio, desempate: DesempateDoGrupo): HTMLElement {
   const { grupo, posicao, situacao, sorteio } = desempate;
-  const organizador = podeEditar(estado);
+  const organizador = podeEditarGrupos(estado);
   const decide = posicao === 1 ? "o 1º lugar do grupo (cruzamento)" : "o 2º lugar do grupo (vaga no mata-mata)";
   const bloco = el(
     "div",
@@ -774,6 +788,11 @@ function podeEditar(estado: EstadoTorneio): boolean {
   return tela.sessao !== null && statusDoTorneio(estado) !== "encerrado";
 }
 
+/** As partidas e os desempates dos grupos (ou das rodadas) só são editáveis até o encerramento da fase de grupos. */
+function podeEditarGrupos(estado: EstadoTorneio): boolean {
+  return podeEditar(estado) && !faseDeGruposEncerrada(estado);
+}
+
 /** O anúncio do campeão (ou dos campeões, com posição dividida), em destaque no topo; no mata-mata, o pódio. */
 function secaoCampeao(estado: EstadoTorneio): HTMLElement {
   const premiados = podio(estado);
@@ -834,11 +853,30 @@ function secaoEncerramento(estado: EstadoTorneio): HTMLElement | null {
     el(
       "p",
       { class: "suave" },
-      formatoDoTorneio(estado) === "mata-mata"
+      formatoDoTorneio(estado) !== "pontos-corridos"
         ? situacaoDoTerceiroLugar(estado).partida
           ? "A final e a disputa de 3º lugar têm placar. Revise os placares e encerre para anunciar o pódio."
           : "A final tem placar. Revise os placares e encerre para anunciar o campeão."
         : "Todas as partidas têm placar. Revise os placares e encerre para anunciar o campeão.",
+    ),
+    el("div", { class: "acoes" }, botao),
+    tela.erroEncerramento && el("p", { class: "erro", role: "alert" }, tela.erroEncerramento),
+  );
+}
+
+/** O botão "Encerrar fase de grupos", só para o organizador e só quando o motor permite. */
+function secaoEncerramentoDaFaseDeGrupos(estado: EstadoTorneio): HTMLElement | null {
+  if (!podeEditar(estado) || !podeEncerrarFaseDeGrupos(estado)) return null;
+  const botao = el("button", { class: "botao", type: "button", disabled: tela.enviando }, "Encerrar fase de grupos");
+  botao.addEventListener("click", () => void aoEncerrarFaseDeGrupos());
+  return el(
+    "section",
+    { class: "cartao encerramento" },
+    el("h2", { class: "titulo-secao" }, "Fim da fase de grupos"),
+    el(
+      "p",
+      { class: "suave" },
+      "Todas as partidas dos grupos têm placar e não há desempate pendente. Encerre a fase de grupos para montar o mata-mata com os 2 primeiros de cada grupo.",
     ),
     el("div", { class: "acoes" }, botao),
     tela.erroEncerramento && el("p", { class: "erro", role: "alert" }, tela.erroEncerramento),
@@ -1291,7 +1329,7 @@ function secaoRodadas(estado: EstadoTorneio): HTMLElement {
     el(
       "p",
       { class: "suave" },
-      podeEditar(estado)
+      podeEditarGrupos(estado)
         ? "Toque numa partida para lançar ou corrigir o placar. Elas podem ser jogadas em qualquer ordem."
         : "As partidas podem ser jogadas em qualquer ordem; as rodadas são só uma sugestão.",
     ),
@@ -1317,7 +1355,7 @@ function secaoRodadas(estado: EstadoTorneio): HTMLElement {
 function linhaPartida(estado: EstadoTorneio, partida: Partida & { grupo?: string }): HTMLElement {
   const nomePrimeiro = nomeDoParticipante(estado, partida.primeiro);
   const nomeSegundo = nomeDoParticipante(estado, partida.segundo);
-  const organizador = podeEditar(estado);
+  const organizador = podeEditarGrupos(estado);
 
   if (organizador && tela.editandoPartidaId === partida.id) {
     const gols = (nome: string, rotulo: string, valor: number | undefined) =>
