@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   adicionarParticipante,
+  chaveProvisoria,
   criarTorneio,
   desempatesDosGrupos,
   gruposDoTorneio,
@@ -296,5 +297,16 @@ describe("perda de validade e vários grupos", () => {
     const estado = empateNo2(iniciado(6));
     const { desempatesDosGrupos: _, ...antigo } = JSON.parse(JSON.stringify(estado));
     expect(desempatesDosGrupos(lerEstado(antigo))).toEqual(desempatesDosGrupos(estado));
+  });
+});
+
+describe("desempate e chave provisória", () => {
+  it("a chave provisória usa o resultado da partida de desempate do grupo", () => {
+    let estado = empateNo2(iniciado(6));
+    const [, b, c] = membros(estado, 0) as [string, string, string];
+    estado = venceDesempate(estado, partidasDe(desempatesDoGrupo(estado, "A")[0]!)[0]!, c);
+    const vagas = chaveProvisoria(estado).flatMap((x) => [x.primeiro, x.segundo]);
+    expect(vagas).toContainEqual({ grupo: "A", posicao: 2, participanteId: c });
+    expect(vagas.some((v) => v.participanteId === b)).toBe(false);
   });
 });

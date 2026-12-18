@@ -132,3 +132,51 @@ export function gruposComClassificacao(
     };
   });
 }
+
+/**
+ * O cruzamento fixo estilo Copa: recebe, por grupo (na ordem das letras), a lista
+ * ordenada de classificados e devolve a ordem da chave do mata-mata. Cada par de itens
+ * consecutivos é um confronto da 1ª fase, e cada metade da lista é uma metade da chave.
+ * Os grupos se cruzam em pares (A com B, C com D…): a metade de cima recebe 1X×2Y e a
+ * de baixo 1Y×2X, de modo que os dois classificados de um grupo ficam em metades opostas
+ * e só podem se reencontrar na final. Usa os 2 primeiros de cada grupo.
+ */
+export function cruzamentoDosGrupos<T>(classificadosPorGrupo: readonly (readonly T[])[]): T[] {
+  const cima: T[] = [];
+  const baixo: T[] = [];
+  for (let i = 0; i + 1 < classificadosPorGrupo.length; i += 2) {
+    const [x, y] = [classificadosPorGrupo[i]!, classificadosPorGrupo[i + 1]!];
+    cima.push(x[0]!, y[1]!);
+    baixo.push(y[0]!, x[1]!);
+  }
+  return [...cima, ...baixo];
+}
+
+/** Uma vaga da chave vinda dos grupos: o grupo, a posição nele (1º ou 2º) e quem a ocupa. */
+export interface VagaDaChave {
+  grupo: string;
+  posicao: 1 | 2;
+  participanteId: string;
+}
+
+/** Um confronto da 1ª fase da chave montada a partir dos grupos. */
+export interface ConfrontoDaChave {
+  primeiro: VagaDaChave;
+  segundo: VagaDaChave;
+}
+
+/**
+ * Os confrontos da 1ª fase do mata-mata com os 2 primeiros de cada grupo, na ordem da
+ * chave (cruzamento estilo Copa): os dois primeiros confrontos se enfrentam na fase
+ * seguinte, e assim por diante; a 1ª metade da lista é uma metade da chave.
+ */
+export function chaveDosGrupos(grupos: readonly GrupoComClassificacao[]): ConfrontoDaChave[] {
+  const vagas = cruzamentoDosGrupos(
+    grupos.map((g) =>
+      g.classificacao.slice(0, 2).map((l, i): VagaDaChave => ({ grupo: g.letra, posicao: i === 0 ? 1 : 2, participanteId: l.participanteId })),
+    ),
+  );
+  const confrontos: ConfrontoDaChave[] = [];
+  for (let i = 0; i + 1 < vagas.length; i += 2) confrontos.push({ primeiro: vagas[i]!, segundo: vagas[i + 1]! });
+  return confrontos;
+}

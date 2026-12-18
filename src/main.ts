@@ -6,6 +6,7 @@ import {
   adicionarParticipante,
   apagarPlacar,
   campeoes,
+  chaveProvisoria,
   encerrarTorneio,
   podeEncerrar,
   classificacao,
@@ -24,7 +25,9 @@ import {
   numeroDeGruposDoTorneio,
   podeCriarNovoTorneio,
   escolherDesempate,
+  fasesDaChave,
   lancarPlacar,
+  lancarPlacarDoMataMata,
   lancarPlacarDoDesempate,
   lancarPlacarDoDesempateDoGrupo,
   marcarWO,
@@ -45,6 +48,7 @@ import {
   type DesempateDoGrupo,
   type EscolhaDeDesempate,
   type EstadoTorneio,
+  type FaseDaChave,
   type FaseDoMataMata,
   type Formato,
   type LinhaClassificacao,
@@ -53,8 +57,10 @@ import {
   type Participante,
   type Placar,
   type Partida,
+  type PartidaDaChave,
   type PartidaDeDesempate,
   type Resultado,
+  type VagaDaChave,
 } from "./motor/torneio";
 import {
   aoMudarSessao,
@@ -95,6 +101,9 @@ interface Tela {
   /** Partida de desempate cujo placar está aberto. */
   editandoDesempateId: string | null;
   erroDesempate: string | null;
+  /** Partida do mata-mata cujo placar está aberto. */
+  editandoChaveId: string | null;
+  erroChave: string | null;
   erroEncerramento: string | null;
   /** No editor da partida: id de quem não jogou (W.O.), ou null para partida normal. */
   woEditando: string | null;
@@ -120,6 +129,8 @@ const tela: Tela = {
   erroPlacar: null,
   editandoDesempateId: null,
   erroDesempate: null,
+  editandoChaveId: null,
+  erroChave: null,
   erroEncerramento: null,
   woEditando: null,
   golsSugeridos: null,
@@ -239,7 +250,7 @@ async function alterarTorneio(
   depois: Partial<Tela> = {},
   campoParaLimpar?: string,
   /** Onde a mensagem de erro aparece: na seção de participantes ou na partida aberta. */
-  campoDoErro: "erroParticipante" | "erroPlacar" | "erroDesempate" | "erroEncerramento" = "erroParticipante",
+  campoDoErro: "erroParticipante" | "erroPlacar" | "erroDesempate" | "erroChave" | "erroEncerramento" = "erroParticipante",
 ): Promise<boolean> {
   if (!tela.torneio || tela.enviando) return false;
   const resultado = operacao(tela.torneio.estado);
@@ -266,8 +277,8 @@ function lerGols(valor: FormDataEntryValue | null): number {
 }
 
 const PLACAR_FECHADO: Partial<Tela> = { editandoPartidaId: null, woEditando: null, golsSugeridos: null };
-/** Fecha todos os editores abertos: o do placar de uma partida e o da partida de desempate. */
-const EDITORES_FECHADOS: Partial<Tela> = { ...PLACAR_FECHADO, editandoDesempateId: null };
+/** Fecha todos os editores abertos: o do placar de uma partida, o da partida de desempate e o do mata-mata. */
+const EDITORES_FECHADOS: Partial<Tela> = { ...PLACAR_FECHADO, editandoDesempateId: null, editandoChaveId: null };
 
 function abrirPlacar(partida: Partida): void {
   camposParaLimpar.add("gols-primeiro").add("gols-segundo"); // começa com o placar atual
@@ -343,23 +354,31 @@ function abrirPlacarDoDesempate(partidaId: string): void {
 }
 
 async function aoSalvarPlacarDoDesempate(evento: SubmitEvent, partidaId: string): Promise<void> {
-  evento.preventDefault();
-  const dados = new FormData(evento.target as HTMLFormElement);
-  const [primeiro, segundo] = [lerGols(dados.get("desempate-primeiro")), lerGols(dados.get("desempate-segundo"))];
-  const penaltisDigitados = [dados.get("penaltis-primeiro"), dados.get("penaltis-segundo")].some(
-    (v) => String(v ?? "").trim() !== "",
-  );
-  const penaltis = penaltisDigitados
-    ? { primeiro: lerGols(dados.get("penaltis-primeiro")), segundo: lerGols(dados.get("penaltis-segundo")) }
-    : null;
+  const { gols, penaltis } = lerPlacarComPenaltis(evento);
   await alterarTorneio(
     (estado) =>
       formatoDoTorneio(estado) === "grupos-e-mata-mata"
-        ? lancarPlacarDoDesempateDoGrupo(estado, partidaId, primeiro, segundo, penaltis)
-        : lancarPlacarDoDesempate(estado, partidaId, primeiro, segundo, penaltis),
+        ? lancarPlacarDoDesempateDoGrupo(estado, partidaId, gols.primeiro, gols.segundo, penaltis)
+        : lancarPlacarDoDesempate(estado, partidaId, gols.primeiro, gols.segundo, penaltis),
     { editandoDesempateId: null },
     undefined,
     "erroDesempate",
+  );
+}
+
+function abrirPlacarDaChave(partidaId: string): void {
+  camposParaLimpar.add("desempate-primeiro").add("desempate-segundo").add("penaltis-primeiro").add("penaltis-segundo");
+  focarGols = true;
+  atualizar({ ...EDITORES_FECHADOS, editandoChaveId: partidaId, erroChave: null });
+}
+
+async function aoSalvarPlacarDaChave(evento: SubmitEvent, partidaId: string): Promise<void> {
+  const { gols, penaltis } = lerPlacarComPenaltis(evento);
+  await alterarTorneio(
+    (estado) => lancarPlacarDoMataMata(estado, partidaId, gols.primeiro, gols.segundo, penaltis),
+    { editandoChaveId: null },
+    undefined,
+    "erroChave",
   );
 }
 
@@ -378,9 +397,11 @@ async function aoRenomearParticipante(evento: SubmitEvent, id: string): Promise<
 async function aoIniciarTorneio(): Promise<void> {
   const quantos = tela.torneio ? participantes(tela.torneio.estado).length : 0;
   const sorteio =
-    tela.torneio && formatoDoTorneio(tela.torneio.estado) === "grupos-e-mata-mata"
-      ? "Os grupos e os confrontos serão sorteados, sem volta,"
-      : "Os confrontos serão sorteados";
+    tela.torneio && formatoDoTorneio(tela.torneio.estado) === "mata-mata"
+      ? "A chave inteira será sorteada, sem poder ser refeita,"
+      : tela.torneio && formatoDoTorneio(tela.torneio.estado) === "grupos-e-mata-mata"
+        ? "Os grupos e os confrontos serão sorteados, sem volta,"
+        : "Os confrontos serão sorteados";
   const confirmou = window.confirm(
     `Iniciar o torneio com ${quantos} participantes?\n\n${sorteio} e a lista de participantes não poderá mais mudar.`,
   );
@@ -389,8 +410,11 @@ async function aoIniciarTorneio(): Promise<void> {
 }
 
 async function aoEncerrarTorneio(): Promise<void> {
+  const mataMata = tela.torneio !== null && formatoDoTorneio(tela.torneio.estado) === "mata-mata";
   const confirmou = window.confirm(
-    "Encerrar o torneio?\n\nO campeão será anunciado e nada mais poderá ser alterado: nem placares, nem o desempate.",
+    mataMata
+      ? "Encerrar o torneio?\n\nO campeão será anunciado e nenhum placar poderá mais ser alterado."
+      : "Encerrar o torneio?\n\nO campeão será anunciado e nada mais poderá ser alterado: nem placares, nem o desempate.",
   );
   if (!confirmou) return;
   await alterarTorneio(encerrarTorneio, EDITORES_FECHADOS, undefined, "erroEncerramento");
@@ -493,16 +517,12 @@ function conteudo(): HTMLElement {
   } else {
     const estado = tela.torneio.estado;
     if (statusDoTorneio(estado) !== "inscricoes" && formatoDoTorneio(estado) === "mata-mata") {
-      // A disputa do mata-mata ainda não existe: por enquanto só o aviso e a lista de participantes.
-      main.append(
-        el(
-          "section",
-          { class: "cartao" },
-          el("h2", { class: "titulo-secao" }, "Mata-mata"),
-          el("p", { class: "suave" }, "O torneio começou. A chave do mata-mata ainda não pode ser mostrada nesta versão."),
-        ),
-        secaoParticipantes(estado),
-      );
+      if (statusDoTorneio(estado) === "encerrado") main.append(secaoCampeao(estado));
+      const novoTorneio = secaoNovoTorneio(estado);
+      if (novoTorneio) main.append(novoTorneio);
+      const encerramento = secaoEncerramento(estado);
+      if (encerramento) main.append(encerramento);
+      main.append(secaoMataMata(estado));
     } else if (statusDoTorneio(estado) !== "inscricoes") {
       if (statusDoTorneio(estado) === "encerrado") main.append(secaoCampeao(estado));
       const novoTorneio = secaoNovoTorneio(estado);
@@ -525,14 +545,16 @@ function conteudo(): HTMLElement {
 
 /**
  * A classificação de cada grupo, um cartão por grupo, na ordem das letras, já com os
- * desempates resolvidos aplicados e, abaixo da tabela, os desempates do grupo.
+ * desempates resolvidos aplicados e, abaixo da tabela, os desempates do grupo; e a chave provisória.
  */
 function secaoGrupos(estado: EstadoTorneio): HTMLElement[] {
-  return gruposDoTorneio(estado).map((grupo) => {
+  const cartoes = gruposDoTorneio(estado).map((grupo) => {
     const cartao = secaoClassificacao(grupo.classificacao, `Grupo ${grupo.letra}`);
     cartao.append(...grupo.desempates.map((d) => blocoDesempateDoGrupo(estado, d)));
     return cartao;
   });
+  const chave = secaoChaveProvisoria(estado);
+  return chave ? [...cartoes, chave] : cartoes;
 }
 
 /** Um desempate de grupo: quem empatou, o sorteio (se 3 ou mais), as partidas e o resultado. */
@@ -595,6 +617,58 @@ function blocoDesempateDoGrupo(estado: EstadoTorneio, desempate: DesempateDoGrup
     bloco.append(el("p", { class: "erro", role: "alert" }, tela.erroDesempate));
   }
   return bloco;
+}
+
+/** O nome de uma fase da chave provisória pelo número de partidas (mesmos nomes do mata-mata). */
+function nomeDaFase(partidas: number): string {
+  if (partidas === 1) return "Final";
+  if (partidas === 2) return "Semifinal";
+  if (partidas === 4) return "Quartas de final";
+  if (partidas === 8) return "Oitavas de final";
+  return `Fase de ${partidas * 2}`;
+}
+
+/**
+ * A chave do mata-mata com quem estaria classificado se a fase de grupos acabasse agora:
+ * os confrontos da 1ª fase, com a posição no grupo, e o caminho até a final.
+ */
+function secaoChaveProvisoria(estado: EstadoTorneio): HTMLElement | null {
+  const confrontos = chaveProvisoria(estado);
+  if (confrontos.length === 0) return null;
+  const vaga = (v: VagaDaChave) => `${nomeDoParticipante(estado, v.participanteId)} (${v.posicao}º ${v.grupo})`;
+  const linha = (primeiro: string, segundo: string) =>
+    el(
+      "li",
+      { class: "partida" },
+      el("span", { class: "lado lado-primeiro" }, primeiro),
+      el("span", { class: "versus" }, "×"),
+      el("span", { class: "lado lado-segundo" }, segundo),
+    );
+  const fase = (partidas: number, linhas: HTMLElement[]) =>
+    el("div", { class: "fase-mata-mata" }, el("h3", {}, nomeDaFase(partidas)), el("ul", { class: "partidas" }, ...linhas));
+
+  const fases = [fase(confrontos.length, confrontos.map((c) => linha(vaga(c.primeiro), vaga(c.segundo))))];
+  // Nas fases seguintes, os vencedores de cada par de jogos da fase anterior se enfrentam.
+  let jogosAntes = 0;
+  for (let anteriores = confrontos.length; anteriores > 1; anteriores /= 2) {
+    const linhas = Array.from({ length: anteriores / 2 }, (_, i) =>
+      linha(`Vencedor do jogo ${jogosAntes + 2 * i + 1}`, `Vencedor do jogo ${jogosAntes + 2 * i + 2}`),
+    );
+    fases.push(fase(anteriores / 2, linhas));
+    jogosAntes += anteriores;
+  }
+
+  return el(
+    "section",
+    { class: "cartao chave-provisoria" },
+    el("h2", { class: "titulo-secao" }, "Chave provisória do mata-mata"),
+    el(
+      "p",
+      { class: "suave" },
+      "Provisória: mostra quem avançaria se a fase de grupos acabasse agora (os 2 primeiros de cada grupo). Muda a cada placar lançado.",
+    ),
+    el("div", { class: "rodadas" }, ...fases),
+  );
 }
 
 function secaoClassificacao(linhas: readonly LinhaClassificacao[], titulo: string): HTMLElement {
@@ -704,7 +778,13 @@ function secaoEncerramento(estado: EstadoTorneio): HTMLElement | null {
     "section",
     { class: "cartao encerramento" },
     el("h2", { class: "titulo-secao" }, "Encerramento"),
-    el("p", { class: "suave" }, "Todas as partidas têm placar. Revise os placares e encerre para anunciar o campeão."),
+    el(
+      "p",
+      { class: "suave" },
+      formatoDoTorneio(estado) === "mata-mata"
+        ? "A final tem placar. Revise os placares e encerre para anunciar o campeão."
+        : "Todas as partidas têm placar. Revise os placares e encerre para anunciar o campeão.",
+    ),
     el("div", { class: "acoes" }, botao),
     tela.erroEncerramento && el("p", { class: "erro", role: "alert" }, tela.erroEncerramento),
   );
@@ -819,8 +899,88 @@ function faseDoMataMata(estado: EstadoTorneio, fase: FaseDoMataMata, organizador
   );
 }
 
+/**
+ * O editor de uma partida decidida nos pênaltis se empatar (desempate e mata-mata): gols
+ * e, abaixo, os pênaltis. Só um editor fica aberto por vez, então os nomes dos campos são fixos.
+ */
+function editorComPenaltis(opcoes: {
+  nomePrimeiro: string;
+  nomeSegundo: string;
+  placar: Placar | null;
+  penaltis: Placar | null;
+  erro: string | null;
+  aoSalvar: (evento: SubmitEvent) => void;
+  aoCancelar: () => void;
+}): HTMLElement {
+  const { nomePrimeiro, nomeSegundo, placar, penaltis } = opcoes;
+  const campo = (nome: string, rotulo: string, valor: number | undefined) =>
+    el("input", {
+      name: nome,
+      type: "number",
+      inputmode: "numeric",
+      min: "0",
+      step: "1",
+      value: valor === undefined ? "" : String(valor),
+      "aria-label": rotulo,
+      class: "campo-gols",
+    });
+  const form = el(
+    "form",
+    { class: "editor-placar", novalidate: true },
+    el(
+      "div",
+      { class: "partida" },
+      el("span", { class: "lado lado-primeiro" }, nomePrimeiro),
+      el(
+        "span",
+        { class: "placar-campos" },
+        campo("desempate-primeiro", `Gols de ${nomePrimeiro}`, placar?.primeiro),
+        el("span", { class: "versus" }, "×"),
+        campo("desempate-segundo", `Gols de ${nomeSegundo}`, placar?.segundo),
+      ),
+      el("span", { class: "lado lado-segundo" }, nomeSegundo),
+    ),
+    el(
+      "div",
+      { class: "partida penaltis" },
+      el("span", { class: "lado lado-primeiro suave" }, "Pênaltis"),
+      el(
+        "span",
+        { class: "placar-campos" },
+        campo("penaltis-primeiro", `Pênaltis de ${nomePrimeiro}`, penaltis?.primeiro),
+        el("span", { class: "versus" }, "×"),
+        campo("penaltis-segundo", `Pênaltis de ${nomeSegundo}`, penaltis?.segundo),
+      ),
+      el("span", { class: "lado lado-segundo suave" }, "só se empatar"),
+    ),
+    opcoes.erro && el("p", { class: "erro", role: "alert" }, opcoes.erro),
+    el(
+      "div",
+      { class: "acoes" },
+      el("button", { class: "botao", type: "submit", disabled: tela.enviando }, "Salvar placar"),
+      botaoTexto("Cancelar", opcoes.aoCancelar),
+    ),
+  );
+  form.addEventListener("submit", opcoes.aoSalvar);
+  return el("li", { class: "partida-editando" }, form);
+}
+
+/** Lê o editor com pênaltis: os gols e, se algum campo de pênaltis foi preenchido, os pênaltis. */
+function lerPlacarComPenaltis(evento: SubmitEvent): { gols: Placar; penaltis: Placar | null } {
+  evento.preventDefault();
+  const dados = new FormData(evento.target as HTMLFormElement);
+  const gols = { primeiro: lerGols(dados.get("desempate-primeiro")), segundo: lerGols(dados.get("desempate-segundo")) };
+  const penaltisDigitados = [dados.get("penaltis-primeiro"), dados.get("penaltis-segundo")].some(
+    (v) => String(v ?? "").trim() !== "",
+  );
+  const penaltis = penaltisDigitados
+    ? { primeiro: lerGols(dados.get("penaltis-primeiro")), segundo: lerGols(dados.get("penaltis-segundo")) }
+    : null;
+  return { gols, penaltis };
+}
+
 /** "2 (4) × (3) 2" com pênaltis, "2 × 1" sem. */
-function textoDoPlacarDeDesempate(partida: PartidaDeDesempate): string {
+function textoDoPlacar(partida: { placar: Placar | null; penaltis: Placar | null }): string {
   if (!partida.placar) return "a jogar";
   const { placar, penaltis } = partida;
   return penaltis
@@ -833,61 +993,20 @@ function linhaPartidaDeDesempate(estado: EstadoTorneio, partida: PartidaDeDesemp
   const nomeSegundo = nomeDoParticipante(estado, partida.segundo);
 
   if (organizador && tela.editandoDesempateId === partida.id) {
-    const campo = (nome: string, rotulo: string, valor: number | undefined) =>
-      el("input", {
-        name: nome,
-        type: "number",
-        inputmode: "numeric",
-        min: "0",
-        step: "1",
-        value: valor === undefined ? "" : String(valor),
-        "aria-label": rotulo,
-        class: "campo-gols",
-      });
-    const form = el(
-      "form",
-      { class: "editor-placar", novalidate: true },
-      el(
-        "div",
-        { class: "partida" },
-        el("span", { class: "lado lado-primeiro" }, nomePrimeiro),
-        el(
-          "span",
-          { class: "placar-campos" },
-          campo("desempate-primeiro", `Gols de ${nomePrimeiro}`, partida.placar?.primeiro),
-          el("span", { class: "versus" }, "×"),
-          campo("desempate-segundo", `Gols de ${nomeSegundo}`, partida.placar?.segundo),
-        ),
-        el("span", { class: "lado lado-segundo" }, nomeSegundo),
-      ),
-      el(
-        "div",
-        { class: "partida penaltis" },
-        el("span", { class: "lado lado-primeiro suave" }, "Pênaltis"),
-        el(
-          "span",
-          { class: "placar-campos" },
-          campo("penaltis-primeiro", `Pênaltis de ${nomePrimeiro}`, partida.penaltis?.primeiro),
-          el("span", { class: "versus" }, "×"),
-          campo("penaltis-segundo", `Pênaltis de ${nomeSegundo}`, partida.penaltis?.segundo),
-        ),
-        el("span", { class: "lado lado-segundo suave" }, "só se empatar"),
-      ),
-      tela.erroDesempate && el("p", { class: "erro", role: "alert" }, tela.erroDesempate),
-      el(
-        "div",
-        { class: "acoes" },
-        el("button", { class: "botao", type: "submit", disabled: tela.enviando }, "Salvar placar"),
-        botaoTexto("Cancelar", () => atualizar({ editandoDesempateId: null, erroDesempate: null })),
-      ),
-    );
-    form.addEventListener("submit", (e) => void aoSalvarPlacarDoDesempate(e, partida.id));
-    return el("li", { class: "partida-editando" }, form);
+    return editorComPenaltis({
+      nomePrimeiro,
+      nomeSegundo,
+      placar: partida.placar,
+      penaltis: partida.penaltis,
+      erro: tela.erroDesempate,
+      aoSalvar: (e) => void aoSalvarPlacarDoDesempate(e, partida.id),
+      aoCancelar: () => atualizar({ editandoDesempateId: null, erroDesempate: null }),
+    });
   }
 
   const conteudo = [
     el("span", { class: "lado lado-primeiro" }, `Desempate: ${nomePrimeiro}`),
-    el("span", { class: partida.placar ? "placar" : "placar placar-pendente" }, textoDoPlacarDeDesempate(partida)),
+    el("span", { class: partida.placar ? "placar" : "placar placar-pendente" }, textoDoPlacar(partida)),
     el("span", { class: "lado lado-segundo" }, nomeSegundo),
   ];
   const classe = `partida${partida.placar ? "" : " pendente"}`;
@@ -903,6 +1022,87 @@ function linhaPartidaDeDesempate(estado: EstadoTorneio, partida: PartidaDeDesemp
   );
   botao.addEventListener("click", () => abrirPlacarDoDesempate(partida.id));
   return el("li", {}, botao);
+}
+
+/** O mata-mata em lista por fase, da 1ª à final. */
+function secaoMataMata(estado: EstadoTorneio): HTMLElement {
+  const fases = fasesDaChave(estado);
+  const todas = fases.flatMap((f) => f.partidas);
+  const jogadas = todas.filter((p) => p.placar).length;
+  return el(
+    "section",
+    { class: "rodadas" },
+    el(
+      "h2",
+      { class: "titulo-secao" },
+      "Mata-mata",
+      el("span", { class: "contagem", title: "Partidas com placar" }, `${jogadas}/${todas.length}`),
+    ),
+    el(
+      "p",
+      { class: "suave" },
+      podeEditar(estado)
+        ? "Toque numa partida para lançar ou corrigir o placar. Se empatar, lance também os pênaltis."
+        : "Cada partida elimina o perdedor; o vencedor avança para a fase seguinte.",
+    ),
+    ...fases.map((fase) => faseDaChave(estado, fase)),
+  );
+}
+
+function faseDaChave(estado: EstadoTorneio, fase: FaseDaChave): HTMLElement {
+  return el(
+    "article",
+    { class: "cartao rodada" },
+    el("h3", {}, fase.nome),
+    el("ul", { class: "partidas" }, ...fase.partidas.map((partida) => linhaPartidaDaChave(estado, partida))),
+  );
+}
+
+function linhaPartidaDaChave(estado: EstadoTorneio, partida: PartidaDaChave): HTMLElement {
+  const organizador = podeEditar(estado);
+  const nome = (id: string | null, origem: number | null) =>
+    id !== null ? nomeDoParticipante(estado, id) : `Vencedor do jogo ${origem ?? "?"}`;
+  const nomePrimeiro = nome(partida.primeiro, partida.origemDoPrimeiro);
+  const nomeSegundo = nome(partida.segundo, partida.origemDoSegundo);
+  const definida = partida.primeiro !== null && partida.segundo !== null;
+
+  if (organizador && definida && tela.editandoChaveId === partida.id) {
+    return editorComPenaltis({
+      nomePrimeiro,
+      nomeSegundo,
+      placar: partida.placar,
+      penaltis: partida.penaltis,
+      erro: tela.erroChave,
+      aoSalvar: (e) => void aoSalvarPlacarDaChave(e, partida.id),
+      aoCancelar: () => atualizar({ editandoChaveId: null, erroChave: null }),
+    });
+  }
+
+  const lado = (id: string | null, texto: string, classe: string) =>
+    el(
+      "span",
+      { class: `lado ${classe}${id === null ? " lado-indefinido" : ""}${id !== null && id === partida.vencedor ? " vencedor" : ""}` },
+      texto,
+    );
+  const conteudo = [
+    lado(partida.primeiro, nomePrimeiro, "lado-primeiro"),
+    el("span", { class: partida.placar ? "placar" : "placar placar-pendente" }, textoDoPlacar(partida)),
+    lado(partida.segundo, nomeSegundo, "lado-segundo"),
+  ];
+  const classe = `partida${partida.placar ? "" : " pendente"}`;
+  const rotulo = el("span", { class: "numero-jogo" }, `Jogo ${partida.numero}`);
+  if (!organizador || !definida) return el("li", {}, rotulo, el("div", { class: classe }, ...conteudo));
+  const botao = el(
+    "button",
+    {
+      class: `${classe} partida-botao`,
+      type: "button",
+      "aria-label": `${partida.placar ? "Corrigir" : "Lançar"} placar do jogo ${partida.numero}: ${nomePrimeiro} contra ${nomeSegundo}`,
+    },
+    ...conteudo,
+  );
+  botao.addEventListener("click", () => abrirPlacarDaChave(partida.id));
+  return el("li", {}, rotulo, botao);
 }
 
 /** As rodadas para mostrar: nos grupos, cada partida com a letra do grupo e uma folga por grupo ímpar. */

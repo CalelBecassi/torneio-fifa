@@ -734,6 +734,28 @@ body {
   overflow-wrap: anywhere;
 }
 
+/* ── Mata-mata ────────────────────────────────────────────────────────── */
+
+.numero-jogo {
+  display: block;
+  padding-top: 6px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--texto-suave);
+}
+
+.lado.lado-indefinido {
+  font-weight: 500;
+  font-style: italic;
+  color: var(--texto-suave);
+}
+
+.partida:not(.pendente) .lado.vencedor {
+  color: var(--texto);
+}
+
 /* ── Grupos ───────────────────────────────────────────────────────────── */
 
 .etiqueta-grupo {
