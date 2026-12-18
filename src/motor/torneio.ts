@@ -204,6 +204,7 @@ function gerarReturno(turno: readonly Rodada[]): Rodada[] {
         primeiro: partida.segundo,
         segundo: partida.primeiro,
         placar: null,
+        wo: null,
       })),
     };
   });
