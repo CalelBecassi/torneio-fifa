@@ -31,7 +31,7 @@ describe("criar torneio", () => {
   });
 
   it("cria em turno e returno quando escolhido", () => {
-    const resultado = criarTorneio("Copa", "turno-e-returno");
+    const resultado = criarTorneio("Copa", { modalidade: "turno-e-returno" });
 
     expect(resultado.ok && modalidadeDoTorneio(resultado.estado)).toBe("turno-e-returno");
   });

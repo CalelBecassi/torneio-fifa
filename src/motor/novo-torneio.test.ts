@@ -4,6 +4,7 @@ import {
   criarNovoTorneio,
   criarTorneio,
   encerrarTorneio,
+  formatoDoTorneio,
   statusDoTorneio,
   iniciarTorneio,
   lancarPlacar,
@@ -30,11 +31,16 @@ function encerrado(): EstadoTorneio {
 
 describe("criar um novo torneio", () => {
   it("depois do encerramento do atual, cria um torneio novo, vazio, nas inscrições", () => {
-    const novo = estadoDe(criarNovoTorneio(encerrado(), "Torneio de Dezembro", "turno-e-returno"));
+    const novo = estadoDe(criarNovoTorneio(encerrado(), "Torneio de Dezembro", { modalidade: "turno-e-returno" }));
     expect(novo.nome).toBe("Torneio de Dezembro");
     expect(novo.modalidade).toBe("turno-e-returno");
     expect(statusDoTorneio(novo)).toBe("inscricoes");
     expect(novo.participantes).toEqual([]);
+  });
+
+  it("o novo torneio pode ter outro formato", () => {
+    const novo = estadoDe(criarNovoTorneio(encerrado(), "Copa de Dezembro", { formato: "mata-mata" }));
+    expect(formatoDoTorneio(novo)).toBe("mata-mata");
   });
 
   it("enquanto o atual não foi encerrado, não cria outro", () => {

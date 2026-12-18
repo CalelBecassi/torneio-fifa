@@ -31,7 +31,7 @@ function sementeFixa(semente: number): Aleatorio {
 }
 
 function torneioCom(quantidade: number, modalidade?: Modalidade): EstadoTorneio {
-  let estado = estadoDe(criarTorneio("Torneio", modalidade));
+  let estado = estadoDe(criarTorneio("Torneio", { modalidade }));
   for (let i = 1; i <= quantidade; i++) estado = estadoDe(adicionarParticipante(estado, `P${i}`));
   return estado;
 }
