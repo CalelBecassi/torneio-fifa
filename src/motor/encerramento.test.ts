@@ -101,7 +101,7 @@ describe("depois do encerramento", () => {
 
   it("o torneio fica encerrado", () => {
     const estado = estadoDe(encerrarTorneio(anaCampea()));
-    expect(motor.faseDoTorneio(estado)).toBe("encerrado");
+    expect(motor.statusDoTorneio(estado)).toBe("encerrado");
     expect(podeEncerrar(estado)).toBe(false);
   });
 
@@ -170,7 +170,7 @@ describe("campeão", () => {
   it("um torneio encerrado continua encerrado ao ser lido de novo", () => {
     const estado = estadoDe(encerrarTorneio(anaCampea()));
     const lido = motor.lerEstado(JSON.parse(JSON.stringify(estado)));
-    expect(motor.faseDoTorneio(lido)).toBe("encerrado");
+    expect(motor.statusDoTorneio(lido)).toBe("encerrado");
     expect(campeoes(lido)).toEqual([id(estado, "Ana")]);
   });
 });

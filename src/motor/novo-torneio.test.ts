@@ -4,7 +4,7 @@ import {
   criarNovoTorneio,
   criarTorneio,
   encerrarTorneio,
-  faseDoTorneio,
+  statusDoTorneio,
   iniciarTorneio,
   lancarPlacar,
   rodadas,
@@ -33,7 +33,7 @@ describe("criar um novo torneio", () => {
     const novo = estadoDe(criarNovoTorneio(encerrado(), "Torneio de Dezembro", "turno-e-returno"));
     expect(novo.nome).toBe("Torneio de Dezembro");
     expect(novo.modalidade).toBe("turno-e-returno");
-    expect(faseDoTorneio(novo)).toBe("inscricoes");
+    expect(statusDoTorneio(novo)).toBe("inscricoes");
     expect(novo.participantes).toEqual([]);
   });
 
