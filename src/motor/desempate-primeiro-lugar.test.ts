@@ -234,3 +234,44 @@ describe("torneio guardado antes do desempate do 1º lugar", () => {
     expect(situacaoDoDesempate(estado)).toMatchObject({ tipo: "aguardando-escolha" });
   });
 });
+
+describe("torneio guardado com desempate do 1º lugar", () => {
+  /** Guarda e lê o torneio com o desempate no formato em que era guardado até agora. */
+  function guardadoELido(estado: EstadoTorneio, desempate: object): EstadoTorneio {
+    return lerEstado(JSON.parse(JSON.stringify({ ...estado, desempate })));
+  }
+
+  it("em andamento, continua em disputa e pode ser decidido", () => {
+    const estado = anaEBrunoEmpatados();
+    const [ana, bruno] = [id(estado, "Ana"), id(estado, "Bruno")];
+    const lido = guardadoELido(estado, {
+      escolha: "partida-de-desempate",
+      empatados: [ana, bruno],
+      partidas: [{ id: "d1", primeiro: ana, segundo: bruno, placar: null, penaltis: null }],
+      sorteio: null,
+    });
+    expect(situacaoDoDesempate(lido)).toMatchObject({ tipo: "em-disputa", partidas: [{ id: "d1" }] });
+
+    const decidido = estadoDe(lancarPlacarDoDesempate(lido, "d1", 0, 1));
+    expect(situacaoDoDesempate(decidido)).toMatchObject({ tipo: "resolvido", campeoes: [bruno] });
+    expect(classificacao(decidido).map((l) => [l.posicao, l.nome])).toEqual([
+      [1, "Bruno"],
+      [2, "Ana"],
+      [3, "Carla"],
+    ]);
+  });
+
+  it("resolvido com posição dividida, continua resolvido e sobrevive a outras alterações", () => {
+    const estado = anaEBrunoEmpatados();
+    const [ana, bruno] = [id(estado, "Ana"), id(estado, "Bruno")];
+    const lido = guardadoELido(estado, {
+      escolha: "posicao-dividida",
+      empatados: [ana, bruno],
+      partidas: [],
+      sorteio: null,
+    });
+    const partida = partidaEntre(lido, "Ana", "Carla");
+    const relancado = estadoDe(lancarPlacar(lido, partida.id, partida.placar!.primeiro, partida.placar!.segundo));
+    expect(situacaoDoDesempate(relancado)).toMatchObject({ tipo: "resolvido", campeoes: [ana, bruno] });
+  });
+});
