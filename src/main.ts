@@ -18,7 +18,7 @@ import {
   lancarPlacar,
   lancarPlacarDoDesempate,
   marcarWO,
-  faseDoTorneio,
+  statusDoTorneio,
   iniciarTorneio,
   nomeDoParticipante,
   placarPadraoDoWO,
@@ -439,8 +439,8 @@ function conteudo(): HTMLElement {
     main.append(tela.sessao ? formularioDeCriacao() : vazio("O organizador ainda não criou o torneio."));
   } else {
     const estado = tela.torneio.estado;
-    if (faseDoTorneio(estado) !== "inscricoes") {
-      if (faseDoTorneio(estado) === "encerrado") main.append(secaoCampeao(estado));
+    if (statusDoTorneio(estado) !== "inscricoes") {
+      if (statusDoTorneio(estado) === "encerrado") main.append(secaoCampeao(estado));
       const novoTorneio = secaoNovoTorneio(estado);
       if (novoTorneio) main.append(novoTorneio);
       // A classificação já lista todos os participantes; a lista separada só serve nas inscrições.
@@ -522,7 +522,7 @@ function secaoClassificacao(estado: EstadoTorneio): HTMLElement {
 
 /** O organizador logado só vê controles de edição enquanto o torneio não foi encerrado. */
 function podeEditar(estado: EstadoTorneio): boolean {
-  return tela.sessao !== null && faseDoTorneio(estado) !== "encerrado";
+  return tela.sessao !== null && statusDoTorneio(estado) !== "encerrado";
 }
 
 /** O anúncio do campeão (ou dos campeões, com posição dividida), em destaque no topo. */
@@ -911,7 +911,7 @@ function linhaPartida(estado: EstadoTorneio, partida: Partida): HTMLElement {
 
 function secaoParticipantes(estado: EstadoTorneio): HTMLElement {
   const lista = participantes(estado);
-  const inscricoes = faseDoTorneio(estado) === "inscricoes";
+  const inscricoes = statusDoTorneio(estado) === "inscricoes";
   // Depois do início a lista trava: nem o organizador vê os controles de edição.
   const organizador = tela.sessao !== null && inscricoes;
 

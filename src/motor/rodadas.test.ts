@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   adicionarParticipante,
   criarTorneio,
-  faseDoTorneio,
+  statusDoTorneio,
   iniciarTorneio,
   lerEstado,
   modalidadeDoTorneio,
@@ -47,7 +47,7 @@ function chaveDoPar(a: string, b: string): string {
 describe("iniciar o torneio", () => {
   it("um torneio novo está em inscrições e sem rodadas", () => {
     const estado = torneioCom(3);
-    expect(faseDoTorneio(estado)).toBe("inscricoes");
+    expect(statusDoTorneio(estado)).toBe("inscricoes");
     expect(rodadas(estado)).toEqual([]);
   });
 
@@ -57,7 +57,7 @@ describe("iniciar o torneio", () => {
   });
 
   it("passa para em andamento", () => {
-    expect(faseDoTorneio(iniciado(4))).toBe("em-andamento");
+    expect(statusDoTorneio(iniciado(4))).toBe("em-andamento");
   });
 
   it("recusa iniciar de novo", () => {
@@ -190,6 +190,30 @@ describe("lista de participantes depois do início", () => {
 });
 
 describe("torneio guardado antes desta versão", () => {
+  it('guardado com o status no campo antigo "fase", continua com o mesmo status', () => {
+    const guardado = (fase: string) =>
+      lerEstado({
+        versao: 1,
+        nome: "Torneio Teste",
+        fase,
+        participantes: [
+          { id: "p1", nome: "Renan" },
+          { id: "p2", nome: "Jão" },
+        ],
+        proximoIdParticipante: 3,
+        rodadas: [],
+      });
+
+    expect(statusDoTorneio(guardado("inscricoes"))).toBe("inscricoes");
+    expect(statusDoTorneio(guardado("em-andamento"))).toBe("em-andamento");
+    expect(statusDoTorneio(guardado("encerrado"))).toBe("encerrado");
+  });
+
+  it("guardado já nesta versão, é lido de volta com o mesmo status", () => {
+    const guardado = JSON.parse(JSON.stringify(iniciado(4)));
+    expect(statusDoTorneio(lerEstado(guardado))).toBe("em-andamento");
+  });
+
   it("é lido como em inscrições e pode ser iniciado", () => {
     const antigo = lerEstado({
       versao: 1,
@@ -201,7 +225,7 @@ describe("torneio guardado antes desta versão", () => {
       proximoIdParticipante: 3,
     });
 
-    expect(faseDoTorneio(antigo)).toBe("inscricoes");
+    expect(statusDoTorneio(antigo)).toBe("inscricoes");
     const depois = estadoDe(iniciarTorneio(antigo, sementeFixa(1)));
     expect(rodadas(depois)).toHaveLength(1);
   });
