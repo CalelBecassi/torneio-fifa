@@ -5,6 +5,9 @@ import type { Session } from "@supabase/supabase-js";
 import {
   adicionarParticipante,
   apagarPlacar,
+  campeoes,
+  encerrarTorneio,
+  podeEncerrar,
   classificacao,
   criarTorneio,
   escolherDesempate,
@@ -64,6 +67,7 @@ interface Tela {
   /** Partida de desempate cujo placar está aberto. */
   editandoDesempateId: string | null;
   erroDesempate: string | null;
+  erroEncerramento: string | null;
   /** No editor da partida: id de quem não jogou (W.O.), ou null para partida normal. */
   woEditando: string | null;
   /** Placar a preencher nos campos de gols no próximo desenho (ex.: 3 x 0 ao marcar W.O.). */
@@ -86,6 +90,7 @@ const tela: Tela = {
   erroPlacar: null,
   editandoDesempateId: null,
   erroDesempate: null,
+  erroEncerramento: null,
   woEditando: null,
   golsSugeridos: null,
 };
@@ -183,7 +188,7 @@ async function alterarTorneio(
   depois: Partial<Tela> = {},
   campoParaLimpar?: string,
   /** Onde a mensagem de erro aparece: na seção de participantes ou na partida aberta. */
-  campoDoErro: "erroParticipante" | "erroPlacar" | "erroDesempate" = "erroParticipante",
+  campoDoErro: "erroParticipante" | "erroPlacar" | "erroDesempate" | "erroEncerramento" = "erroParticipante",
 ): Promise<boolean> {
   if (!tela.torneio || tela.enviando) return false;
   const resultado = operacao(tela.torneio.estado);
@@ -302,6 +307,14 @@ async function aoIniciarTorneio(): Promise<void> {
   await alterarTorneio((estado) => iniciarTorneio(estado, Math.random), { editandoId: null });
 }
 
+async function aoEncerrarTorneio(): Promise<void> {
+  const confirmou = window.confirm(
+    "Encerrar o torneio?\n\nO campeão será anunciado e nada mais poderá ser alterado: nem placares, nem o desempate.",
+  );
+  if (!confirmou) return;
+  await alterarTorneio(encerrarTorneio, { ...PLACAR_FECHADO, editandoDesempateId: null }, undefined, "erroEncerramento");
+}
+
 async function aoSair(): Promise<void> {
   try {
     await sair();
@@ -397,11 +410,14 @@ function conteudo(): HTMLElement {
     main.append(tela.sessao ? formularioDeCriacao() : vazio("O organizador ainda não criou o torneio."));
   } else {
     const estado = tela.torneio.estado;
-    if (faseDoTorneio(estado) === "em-andamento") {
+    if (faseDoTorneio(estado) !== "inscricoes") {
+      if (faseDoTorneio(estado) === "encerrado") main.append(secaoCampeao(estado));
       // A classificação já lista todos os participantes; a lista separada só serve nas inscrições.
       main.append(secaoClassificacao(estado));
       const desempate = secaoDesempate(estado);
       if (desempate) main.append(desempate);
+      const encerramento = secaoEncerramento(estado);
+      if (encerramento) main.append(encerramento);
       main.append(secaoRodadas(estado));
     } else {
       main.append(secaoParticipantes(estado));
@@ -473,6 +489,39 @@ function secaoClassificacao(estado: EstadoTorneio): HTMLElement {
   );
 }
 
+/** O organizador logado só vê controles de edição enquanto o torneio não foi encerrado. */
+function podeEditar(estado: EstadoTorneio): boolean {
+  return tela.sessao !== null && faseDoTorneio(estado) !== "encerrado";
+}
+
+/** O anúncio do campeão (ou dos campeões, com posição dividida), em destaque no topo. */
+function secaoCampeao(estado: EstadoTorneio): HTMLElement {
+  const ids = campeoes(estado);
+  return el(
+    "section",
+    { class: "cartao campeao", role: "status" },
+    el("p", { class: "campeao-rotulo" }, "Torneio encerrado"),
+    el("p", { class: "campeao-titulo" }, ids.length > 1 ? "Campeões" : "Campeão"),
+    el("p", { class: "campeao-nome" }, listaDeNomes(estado, ids)),
+    ids.length > 1 && el("p", { class: "suave" }, "Posição dividida no 1º lugar."),
+  );
+}
+
+/** O botão "Encerrar torneio", só para o organizador e só quando o motor permite. */
+function secaoEncerramento(estado: EstadoTorneio): HTMLElement | null {
+  if (!podeEditar(estado) || !podeEncerrar(estado)) return null;
+  const botao = el("button", { class: "botao", type: "button", disabled: tela.enviando }, "Encerrar torneio");
+  botao.addEventListener("click", () => void aoEncerrarTorneio());
+  return el(
+    "section",
+    { class: "cartao encerramento" },
+    el("h2", { class: "titulo-secao" }, "Encerramento"),
+    el("p", { class: "suave" }, "Todas as partidas têm placar. Revise os resultados e encerre para anunciar o campeão."),
+    el("div", { class: "acoes" }, botao),
+    tela.erroEncerramento && el("p", { class: "erro", role: "alert" }, tela.erroEncerramento),
+  );
+}
+
 /** Nomes numa frase: "Ana", "Ana e Bruno", "Ana, Bruno e Carla". */
 function listaDeNomes(estado: EstadoTorneio, ids: readonly string[]): string {
   const nomes = ids.map((id) => nomeDoParticipante(estado, id));
@@ -483,7 +532,7 @@ function listaDeNomes(estado: EstadoTorneio, ids: readonly string[]): string {
 function secaoDesempate(estado: EstadoTorneio): HTMLElement | null {
   const situacao = situacaoDoDesempate(estado);
   if (situacao.tipo === "sem-empate") return null;
-  const organizador = tela.sessao !== null;
+  const organizador = podeEditar(estado);
   const secao = el(
     "section",
     { class: "cartao desempate" },
@@ -642,7 +691,7 @@ function secaoRodadas(estado: EstadoTorneio): HTMLElement {
     el(
       "p",
       { class: "suave" },
-      tela.sessao
+      podeEditar(estado)
         ? "Toque numa partida para lançar ou corrigir o placar. Elas podem ser jogadas em qualquer ordem."
         : "As partidas podem ser jogadas em qualquer ordem; as rodadas são só uma sugestão.",
     ),
@@ -662,7 +711,7 @@ function secaoRodadas(estado: EstadoTorneio): HTMLElement {
 function linhaPartida(estado: EstadoTorneio, partida: Partida): HTMLElement {
   const nomePrimeiro = nomeDoParticipante(estado, partida.primeiro);
   const nomeSegundo = nomeDoParticipante(estado, partida.segundo);
-  const organizador = tela.sessao !== null;
+  const organizador = podeEditar(estado);
 
   if (organizador && tela.editandoPartidaId === partida.id) {
     const gols = (nome: string, rotulo: string, valor: number | undefined) =>

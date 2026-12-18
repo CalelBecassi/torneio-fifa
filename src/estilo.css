@@ -681,3 +681,38 @@ body {
   margin: 0;
   font-size: 0.85rem;
 }
+
+/* Encerramento e campeão */
+.campeao {
+  text-align: center;
+  border: 2px solid var(--destaque);
+  background:
+    radial-gradient(120% 90% at 50% 0%, rgba(198, 244, 50, 0.18), transparent 70%),
+    var(--fundo-cartao);
+}
+
+.campeao p {
+  margin: 0;
+}
+
+.campeao-rotulo {
+  font-size: 0.8rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--texto-suave);
+}
+
+.campeao-titulo {
+  margin-top: 8px !important;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--destaque);
+}
+
+.campeao-nome {
+  margin: 4px 0 8px !important;
+  font-size: 1.9rem;
+  font-weight: 800;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
