@@ -121,6 +121,36 @@ describe("critérios de desempate", () => {
       [3, "Carla"],
     ]);
   });
+
+  it("se o confronto direto separa só alguns, ele é refeito só entre os que continuam empatados", () => {
+    let estado = iniciado("Ana", "Bruno", "Carla", "Dani", "Eva", "Fabio", "Gabi");
+    // Entre os quatro: Ana vence os outros três, que empatam entre si.
+    estado = jogar(estado, "Ana", 2, 1, "Bruno");
+    estado = jogar(estado, "Ana", 1, 0, "Carla");
+    estado = jogar(estado, "Ana", 2, 1, "Dani");
+    estado = jogar(estado, "Bruno", 1, 1, "Carla");
+    estado = jogar(estado, "Carla", 1, 1, "Dani");
+    estado = jogar(estado, "Bruno", 0, 0, "Dani");
+    // Mini-classificação dos quatro: Ana na frente; Bruno, Carla e Dani com 2 pontos, saldo -1 e 2 gols.
+    // Só entre os três: Carla tem 2 gols, Bruno e Dani têm 1 (e empataram entre si).
+    // Contra os outros, os quatro fecham com 11 pontos, 3 vitórias, saldo +2 e 5 gols.
+    estado = jogar(estado, "Ana", 0, 0, "Eva");
+    estado = jogar(estado, "Ana", 0, 0, "Fabio");
+    estado = jogar(estado, "Ana", 0, 1, "Gabi");
+    for (const nome of ["Bruno", "Carla", "Dani"]) {
+      for (const outro of ["Eva", "Fabio", "Gabi"]) estado = jogar(estado, nome, 1, 0, outro);
+    }
+    estado = jogar(estado, "Eva", 0, 0, "Fabio");
+    estado = jogar(estado, "Eva", 0, 0, "Gabi");
+    estado = jogar(estado, "Fabio", 0, 0, "Gabi");
+
+    expect(posicoes(estado, "Ana", "Bruno", "Carla", "Dani")).toEqual([
+      [1, "Ana"],
+      [2, "Carla"],
+      [3, "Bruno"],
+      [3, "Dani"],
+    ]);
+  });
 });
 
 describe("posição dividida", () => {

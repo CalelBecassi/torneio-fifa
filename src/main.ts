@@ -11,6 +11,8 @@ import {
   classificacao,
   criarNovoTorneio,
   criarTorneio,
+  desempateEmAndamentoOuResolvido,
+  lerModalidade,
   podeCriarNovoTorneio,
   escolherDesempate,
   lancarPlacar,
@@ -155,7 +157,7 @@ async function aoMudarNoServidor(): Promise<void> {
       torneio,
       falhaAoCarregar: false,
       editandoId: editandoAindaExiste && !outroTorneio ? tela.editandoId : null,
-      ...(outroTorneio ? { ...PLACAR_FECHADO, editandoDesempateId: null, criandoNovo: false } : {}),
+      ...(outroTorneio ? { ...EDITORES_FECHADOS, criandoNovo: false } : {}),
     });
   } catch {
     atualizar({ falhaAoCarregar: true });
@@ -179,7 +181,7 @@ async function aoEntrar(evento: SubmitEvent): Promise<void> {
 async function aoCriarTorneio(evento: SubmitEvent): Promise<void> {
   evento.preventDefault();
   const dados = new FormData(evento.target as HTMLFormElement);
-  const modalidade: Modalidade = dados.get("modalidade") === "turno-e-returno" ? "turno-e-returno" : "turno-unico";
+  const modalidade = lerModalidade(dados.get("modalidade"));
   const nome = String(dados.get("nome") ?? "");
   // Com um torneio no link, o novo o substitui (o motor só deixa depois do encerramento).
   const anterior = tela.torneio;
@@ -232,11 +234,13 @@ function lerGols(valor: FormDataEntryValue | null): number {
 }
 
 const PLACAR_FECHADO: Partial<Tela> = { editandoPartidaId: null, woEditando: null, golsSugeridos: null };
+/** Fecha todos os editores abertos: o do placar de uma partida e o da partida de desempate. */
+const EDITORES_FECHADOS: Partial<Tela> = { ...PLACAR_FECHADO, editandoDesempateId: null };
 
 function abrirPlacar(partida: Partida): void {
   camposParaLimpar.add("gols-primeiro").add("gols-segundo"); // começa com o placar atual
   focarGols = true;
-  atualizar({ editandoPartidaId: partida.id, erroPlacar: null, woEditando: partida.wo, golsSugeridos: null, editandoDesempateId: null });
+  atualizar({ ...EDITORES_FECHADOS, editandoPartidaId: partida.id, erroPlacar: null, woEditando: partida.wo });
 }
 
 /** Escolhe no editor se a partida foi normal ou W.O. de um dos lados; o W.O. já preenche 3 x 0. */
@@ -290,7 +294,7 @@ async function aoSortearDesempate(): Promise<void> {
 function abrirPlacarDoDesempate(partidaId: string): void {
   camposParaLimpar.add("desempate-primeiro").add("desempate-segundo").add("penaltis-primeiro").add("penaltis-segundo");
   focarGols = true;
-  atualizar({ ...PLACAR_FECHADO, editandoDesempateId: partidaId, erroDesempate: null });
+  atualizar({ ...EDITORES_FECHADOS, editandoDesempateId: partidaId, erroDesempate: null });
 }
 
 async function aoSalvarPlacarDoDesempate(evento: SubmitEvent, partidaId: string): Promise<void> {
@@ -337,7 +341,7 @@ async function aoEncerrarTorneio(): Promise<void> {
     "Encerrar o torneio?\n\nO campeão será anunciado e nada mais poderá ser alterado: nem placares, nem o desempate.",
   );
   if (!confirmou) return;
-  await alterarTorneio(encerrarTorneio, { ...PLACAR_FECHADO, editandoDesempateId: null }, undefined, "erroEncerramento");
+  await alterarTorneio(encerrarTorneio, EDITORES_FECHADOS, undefined, "erroEncerramento");
 }
 
 async function aoSair(): Promise<void> {
@@ -558,7 +562,7 @@ function secaoEncerramento(estado: EstadoTorneio): HTMLElement | null {
     "section",
     { class: "cartao encerramento" },
     el("h2", { class: "titulo-secao" }, "Encerramento"),
-    el("p", { class: "suave" }, "Todas as partidas têm placar. Revise os resultados e encerre para anunciar o campeão."),
+    el("p", { class: "suave" }, "Todas as partidas têm placar. Revise os placares e encerre para anunciar o campeão."),
     el("div", { class: "acoes" }, botao),
     tela.erroEncerramento && el("p", { class: "erro", role: "alert" }, tela.erroEncerramento),
   );
@@ -630,7 +634,7 @@ function secaoDesempate(estado: EstadoTorneio): HTMLElement | null {
       ),
       ...sorteio.fases.map((fase) => faseDoMataMata(estado, fase, organizador)),
     );
-  } else if ((situacao.tipo === "em-disputa" || situacao.tipo === "resolvido") && situacao.partidas.length > 0) {
+  } else if (desempateEmAndamentoOuResolvido(situacao) && situacao.partidas.length > 0) {
     secao.append(
       el("ul", { class: "partidas" }, ...situacao.partidas.map((p) => linhaPartidaDeDesempate(estado, p, organizador))),
     );

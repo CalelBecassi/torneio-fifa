@@ -196,6 +196,23 @@ describe("escolha do desempate fora de hora", () => {
       [3, "Carla"],
     ]);
   });
+
+  it("se o empate desfeito por um placar corrigido reaparece, é preciso escolher de novo", () => {
+    const { estado: comDesempate, partidaId } = comPartidaDeDesempate();
+    const decidido = estadoDe(lancarPlacarDoDesempate(comDesempate, partidaId, 3, 0));
+    const desfeito = jogar(decidido, "Bruno", 3, 0, "Carla");
+    const deVolta = jogar(desfeito, "Bruno", 2, 0, "Carla");
+
+    expect(situacaoDoDesempate(deVolta)).toEqual({
+      tipo: "aguardando-escolha",
+      empatados: [id(deVolta, "Ana"), id(deVolta, "Bruno")],
+    });
+    expect(classificacao(deVolta).map((l) => [l.posicao, l.nome])).toEqual([
+      [1, "Ana"],
+      [1, "Bruno"],
+      [3, "Carla"],
+    ]);
+  });
 });
 
 describe("três ou mais empatados", () => {

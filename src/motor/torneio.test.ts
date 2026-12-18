@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { criarTorneio, modalidadeDoTorneio, tituloDoTorneio } from "./torneio";
+import { criarTorneio, lerModalidade, modalidadeDoTorneio, tituloDoTorneio } from "./torneio";
 
 describe("criar torneio", () => {
   it("cria o torneio com o nome informado, que vira o título", () => {
@@ -34,5 +34,15 @@ describe("criar torneio", () => {
     const resultado = criarTorneio("Copa", "turno-e-returno");
 
     expect(resultado.ok && modalidadeDoTorneio(resultado.estado)).toBe("turno-e-returno");
+  });
+});
+
+describe("modalidade escolhida", () => {
+  it("turno e returno é lido como turno e returno", () => {
+    expect(lerModalidade("turno-e-returno")).toBe("turno-e-returno");
+  });
+
+  it.each([null, "", "turno-unico", "outra"])("qualquer outra escolha (%j) vira turno único", (escolhida) => {
+    expect(lerModalidade(escolhida)).toBe("turno-unico");
   });
 });

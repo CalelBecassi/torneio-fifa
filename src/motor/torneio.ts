@@ -166,14 +166,19 @@ function sucesso(estado: EstadoTorneio): Resultado {
  * Ponto único por onde passa toda operação que altera um torneio: depois do encerramento,
  * qualquer alteração é recusada antes de chegar à regra da operação. Toda operação nova
  * exportada pelo motor deve ser declarada com `alteracao(...)` (um teste confere isso).
+ * Depois da alteração, uma escolha de desempate que não corresponde mais ao empate
+ * atual é descartada: se o empate reaparecer, o organizador escolhe de novo.
  */
 function alteracao<A extends unknown[]>(
   operacao: (estado: EstadoTorneio, ...args: A) => Resultado,
 ): (estado: EstadoTorneio, ...args: A) => Resultado {
-  return (estado, ...args) =>
-    estado.fase === "encerrado"
-      ? falha("torneio-encerrado", "O torneio foi encerrado: nada mais pode ser alterado.")
-      : operacao(estado, ...args);
+  return (estado, ...args) => {
+    if (estado.fase === "encerrado") {
+      return falha("torneio-encerrado", "O torneio foi encerrado: nada mais pode ser alterado.");
+    }
+    const resultado = operacao(estado, ...args);
+    return resultado.ok ? sucesso(descartarDesempateObsoleto(resultado.estado)) : resultado;
+  };
 }
 
 // ── Torneio ──────────────────────────────────────────────────────────────
@@ -226,7 +231,7 @@ export function lerEstado(guardado: unknown): EstadoTorneio {
     versao: 1,
     nome: String(bruto.nome ?? ""),
     // Torneios criados antes da escolha de modalidade eram todos de turno único.
-    modalidade: bruto.modalidade === "turno-e-returno" ? "turno-e-returno" : "turno-unico",
+    modalidade: lerModalidade(bruto.modalidade),
     fase: bruto.fase === "em-andamento" || bruto.fase === "encerrado" ? bruto.fase : "inscricoes",
     participantes,
     proximoIdParticipante: Math.max(bruto.proximoIdParticipante ?? 1, maiorId + 1),
@@ -239,6 +244,11 @@ export function lerEstado(guardado: unknown): EstadoTorneio {
     // Desempates guardados antes do sorteio de desempate não têm o resultado do sorteio.
     desempate: bruto.desempate ? { ...bruto.desempate, sorteio: bruto.desempate.sorteio ?? null } : null,
   };
+}
+
+/** Interpreta a modalidade escolhida (ou guardada): qualquer coisa que não seja turno e returno é turno único. */
+export function lerModalidade(escolhida: unknown): Modalidade {
+  return escolhida === "turno-e-returno" ? "turno-e-returno" : "turno-unico";
 }
 
 export function modalidadeDoTorneio(estado: EstadoTorneio): Modalidade {
@@ -334,6 +344,11 @@ export function rodadas(estado: EstadoTorneio): readonly Rodada[] {
   return estado.rodadas;
 }
 
+/** Todas as partidas do torneio, de todas as rodadas, na ordem das rodadas. */
+function todasAsPartidas(estado: EstadoTorneio): Partida[] {
+  return estado.rodadas.flatMap((r) => r.partidas);
+}
+
 // ── Placares ─────────────────────────────────────────────────────────────
 
 function golsValidos(gols: number): boolean {
@@ -349,7 +364,7 @@ function alterarPartida(
   if (estado.fase !== "em-andamento") {
     return falha("torneio-nao-comecou", "Os placares só podem ser lançados depois que o torneio começa.");
   }
-  const atual = estado.rodadas.flatMap((r) => r.partidas).find((p) => p.id === partidaId);
+  const atual = todasAsPartidas(estado).find((p) => p.id === partidaId);
   if (!atual) return falha("partida-inexistente", "Essa partida não existe.");
   const nova = mudanca(atual);
   if ("codigo" in nova) return { ok: false, erro: nova };
@@ -388,9 +403,7 @@ export const lancarPlacar = alteracao(function lancarPlacar(
   golsPrimeiro: number,
   golsSegundo: number,
 ): Resultado {
-  if (!golsValidos(golsPrimeiro) || !golsValidos(golsSegundo)) {
-    return falha("placar-invalido", "Os gols precisam ser números inteiros, de 0 para cima.");
-  }
+  if (!golsValidos(golsPrimeiro) || !golsValidos(golsSegundo)) return { ok: false, erro: GOLS_INVALIDOS };
   return alterarPartida(estado, partidaId, (p) => ({
     ...p,
     placar: { primeiro: golsPrimeiro, segundo: golsSegundo },
@@ -451,7 +464,8 @@ function compararPorCriterios(a: Estatisticas, b: Estatisticas): number {
 /**
  * A classificação atual, com todos os participantes desde o início.
  * Ordem: pontos, vitórias, saldo de gols, gols marcados e confronto direto (uma
- * mini-classificação, pelos mesmos critérios, só com as partidas entre os empatados).
+ * mini-classificação, pelos mesmos critérios, só com as partidas entre os empatados;
+ * se ela separa só alguns, é refeita só entre os que continuam empatados).
  * Quem continua empatado em tudo fica na mesma posição (posição dividida), na ordem de cadastro.
  */
 export function classificacao(estado: EstadoTorneio): LinhaClassificacao[] {
@@ -469,30 +483,59 @@ export function classificacao(estado: EstadoTorneio): LinhaClassificacao[] {
 
 /** A classificação só pelos critérios, sem considerar o desempate do 1º lugar. */
 function classificacaoPorCriterios(estado: EstadoTorneio): LinhaClassificacao[] {
-  const partidas = estado.rodadas.flatMap((r) => r.partidas);
+  const partidas = todasAsPartidas(estado);
   const linhas = estatisticas(estado.participantes, partidas);
 
   // sort é estável: empatados mantêm a ordem de cadastro.
   const ordenadas = [...linhas.values()].sort(compararPorCriterios);
   const resultado: LinhaClassificacao[] = [];
-  for (let inicio = 0; inicio < ordenadas.length; ) {
-    let fim = inicio + 1;
-    while (fim < ordenadas.length && compararPorCriterios(ordenadas[inicio]!, ordenadas[fim]!) === 0) fim++;
-    const empatados = ordenadas.slice(inicio, fim);
-    const ids = new Set(empatados.map((l) => l.participanteId));
-    const confronto = estatisticas(
-      empatados.map((l) => ({ id: l.participanteId, nome: l.nome })),
-      partidas.filter((p) => ids.has(p.primeiro) && ids.has(p.segundo)),
-    );
-    const doConfronto = (l: LinhaClassificacao) => confronto.get(l.participanteId)!;
-    const compararConfronto = (a: LinhaClassificacao, b: LinhaClassificacao) =>
-      compararPorCriterios(doConfronto(a), doConfronto(b));
-    const grupo = [...empatados].sort(compararConfronto);
-    for (const linha of grupo) {
-      linha.posicao = 1 + inicio + grupo.filter((outra) => compararConfronto(outra, linha) < 0).length;
-    }
-    resultado.push(...grupo);
-    inicio = fim;
+  let posicao = 1;
+  for (const empatados of agruparEmpatados(ordenadas, compararPorCriterios)) {
+    resultado.push(...desempatarPorConfronto(empatados, partidas, posicao));
+    posicao += empatados.length;
+  }
+  return resultado;
+}
+
+/** Divide uma lista já ordenada em grupos consecutivos que empatam na comparação dada. */
+function agruparEmpatados<T>(ordenadas: readonly T[], comparar: (a: T, b: T) => number): T[][] {
+  const grupos: T[][] = [];
+  for (const item of ordenadas) {
+    const ultimo = grupos[grupos.length - 1];
+    if (ultimo && comparar(ultimo[0]!, item) === 0) ultimo.push(item);
+    else grupos.push([item]);
+  }
+  return grupos;
+}
+
+/**
+ * Ordena e posiciona empatados pelo confronto direto, a partir da posição dada: uma
+ * mini-classificação só com as partidas entre eles. Se ela separa só alguns, é refeita
+ * só entre os que continuam empatados, até separar todos ou não haver mais diferença
+ * (posição dividida).
+ */
+function desempatarPorConfronto(
+  empatados: LinhaClassificacao[],
+  partidas: readonly Partida[],
+  posicao: number,
+): LinhaClassificacao[] {
+  const ids = new Set(empatados.map((l) => l.participanteId));
+  const confronto = estatisticas(
+    empatados.map((l) => ({ id: l.participanteId, nome: l.nome })),
+    partidas.filter((p) => ids.has(p.primeiro) && ids.has(p.segundo)),
+  );
+  const doConfronto = (l: LinhaClassificacao) => confronto.get(l.participanteId)!;
+  const compararConfronto = (a: LinhaClassificacao, b: LinhaClassificacao) =>
+    compararPorCriterios(doConfronto(a), doConfronto(b));
+  const grupos = agruparEmpatados([...empatados].sort(compararConfronto), compararConfronto);
+  if (grupos.length === 1) {
+    for (const linha of empatados) linha.posicao = posicao;
+    return empatados;
+  }
+  const resultado: LinhaClassificacao[] = [];
+  for (const grupo of grupos) {
+    resultado.push(...desempatarPorConfronto(grupo, partidas, posicao));
+    posicao += grupo.length;
   }
   return resultado;
 }
@@ -500,7 +543,7 @@ function classificacaoPorCriterios(estado: EstadoTorneio): LinhaClassificacao[] 
 // ── Desempate do 1º lugar ────────────────────────────────────────────────
 
 function todasComPlacar(estado: EstadoTorneio): boolean {
-  const partidas = estado.rodadas.flatMap((r) => r.partidas);
+  const partidas = todasAsPartidas(estado);
   return partidas.length > 0 && partidas.every((p) => p.placar !== null);
 }
 
@@ -534,6 +577,13 @@ export function situacaoDoDesempate(estado: EstadoTorneio): SituacaoDoDesempate 
   return { tipo: "resolvido", escolha: "partida-de-desempate", empatados, campeoes: [campeao], partidas };
 }
 
+/** O desempate já tem partidas montadas: em disputa ou resolvido (com posição dividida, sem partidas). */
+export function desempateEmAndamentoOuResolvido(
+  situacao: SituacaoDoDesempate,
+): situacao is Extract<SituacaoDoDesempate, { tipo: "em-disputa" | "resolvido" }> {
+  return situacao.tipo === "em-disputa" || situacao.tipo === "resolvido";
+}
+
 /** O vencedor de uma partida de desempate, no placar ou nos pênaltis; null se ainda não foi jogada. */
 function vencedorDoDesempate(partida: PartidaDeDesempate): string | null {
   const decisivo = partida.placar && partida.placar.primeiro === partida.placar.segundo ? partida.penaltis : partida.placar;
@@ -548,6 +598,12 @@ function desempateValido(estado: EstadoTorneio, empatados: readonly string[]): D
   const mesmos =
     guardado.empatados.length === empatados.length && guardado.empatados.every((id, i) => id === empatados[i]);
   return mesmos ? guardado : null;
+}
+
+/** Apaga a escolha guardada quando ela deixou de corresponder ao empate atual no 1º lugar. */
+function descartarDesempateObsoleto(estado: EstadoTorneio): EstadoTorneio {
+  if (!estado.desempate || desempateValido(estado, empatadosNoPrimeiroLugar(estado))) return estado;
+  return { ...estado, desempate: null };
 }
 
 /**
@@ -629,7 +685,7 @@ export interface FaseDoMataMata {
 export function sorteioDoDesempate(estado: EstadoTorneio): { ordem: string[]; fases: FaseDoMataMata[] } | null {
   const situacao = situacaoDoDesempate(estado);
   const sorteio = estado.desempate?.sorteio;
-  if (!sorteio || (situacao.tipo !== "em-disputa" && situacao.tipo !== "resolvido")) return null;
+  if (!sorteio || !desempateEmAndamentoOuResolvido(situacao)) return null;
   return { ordem: [...sorteio], fases: fasesDoMataMata(sorteio, situacao.partidas) };
 }
 
@@ -644,9 +700,7 @@ export const lancarPlacarDoDesempate = alteracao(function lancarPlacarDoDesempat
   golsSegundo: number,
   penaltis: Placar | null = null,
 ): Resultado {
-  if (!golsValidos(golsPrimeiro) || !golsValidos(golsSegundo)) {
-    return falha("placar-invalido", "Os gols precisam ser números inteiros, de 0 para cima.");
-  }
+  if (!golsValidos(golsPrimeiro) || !golsValidos(golsSegundo)) return { ok: false, erro: GOLS_INVALIDOS };
   const empatou = golsPrimeiro === golsSegundo;
   if (empatou) {
     if (!penaltis) return falha("penaltis-obrigatorios", "Empate na partida de desempate: lance o placar dos pênaltis.");
@@ -659,8 +713,7 @@ export const lancarPlacarDoDesempate = alteracao(function lancarPlacarDoDesempat
   }
   const situacao = situacaoDoDesempate(estado);
   const desempate = estado.desempate;
-  const emAndamento = situacao.tipo === "em-disputa" || situacao.tipo === "resolvido";
-  if (!desempate || !emAndamento || !desempate.partidas.some((p) => p.id === partidaId)) {
+  if (!desempate || !desempateEmAndamentoOuResolvido(situacao) ||!desempate.partidas.some((p) => p.id === partidaId)) {
     return falha("partida-inexistente", "Essa partida de desempate não existe.");
   }
   const placar = { primeiro: golsPrimeiro, segundo: golsSegundo };
