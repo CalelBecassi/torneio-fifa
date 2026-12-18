@@ -28,6 +28,9 @@ import {
   fasesDaChave,
   lancarPlacar,
   lancarPlacarDoMataMata,
+  marcarWODoMataMata,
+  desmarcarWODoMataMata,
+  apagarPlacarDoMataMata,
   lancarPlacarDoDesempate,
   lancarPlacarDoDesempateDoGrupo,
   marcarWO,
@@ -366,20 +369,45 @@ async function aoSalvarPlacarDoDesempate(evento: SubmitEvent, partidaId: string)
   );
 }
 
-function abrirPlacarDaChave(partidaId: string): void {
+const CHAVE_FECHADA: Partial<Tela> = { editandoChaveId: null, woEditando: null, golsSugeridos: null };
+
+function abrirPlacarDaChave(partida: PartidaDaChave): void {
   camposParaLimpar.add("desempate-primeiro").add("desempate-segundo").add("penaltis-primeiro").add("penaltis-segundo");
   focarGols = true;
-  atualizar({ ...EDITORES_FECHADOS, editandoChaveId: partidaId, erroChave: null });
+  atualizar({ ...EDITORES_FECHADOS, editandoChaveId: partida.id, erroChave: null, woEditando: partida.wo });
+}
+
+/** No editor do mata-mata: partida jogada ou W.O. de um dos lados; o W.O. já preenche 3 x 0. */
+function escolherWODaChave(partida: PartidaDaChave, ausenteId: string | null): void {
+  if (ausenteId === tela.woEditando) return;
+  if (ausenteId !== null) camposParaLimpar.add("desempate-primeiro").add("desempate-segundo");
+  atualizar({
+    woEditando: ausenteId,
+    golsSugeridos: ausenteId === null ? null : placarPadraoDoWO(partida, ausenteId),
+    erroChave: null,
+  });
 }
 
 async function aoSalvarPlacarDaChave(evento: SubmitEvent, partidaId: string): Promise<void> {
   const { gols, penaltis } = lerPlacarComPenaltis(evento);
+  const ausente = tela.woEditando;
   await alterarTorneio(
-    (estado) => lancarPlacarDoMataMata(estado, partidaId, gols.primeiro, gols.segundo, penaltis),
-    { editandoChaveId: null },
+    (estado) =>
+      ausente === null
+        ? lancarPlacarDoMataMata(estado, partidaId, gols.primeiro, gols.segundo, penaltis)
+        : marcarWODoMataMata(estado, partidaId, ausente, gols.primeiro, gols.segundo),
+    CHAVE_FECHADA,
     undefined,
     "erroChave",
   );
+}
+
+async function aoApagarPlacarDaChave(partidaId: string): Promise<void> {
+  await alterarTorneio((estado) => apagarPlacarDoMataMata(estado, partidaId), CHAVE_FECHADA, undefined, "erroChave");
+}
+
+async function aoDesmarcarWODaChave(partidaId: string): Promise<void> {
+  await alterarTorneio((estado) => desmarcarWODoMataMata(estado, partidaId), CHAVE_FECHADA, undefined, "erroChave");
 }
 
 async function aoAdicionarParticipante(evento: SubmitEvent): Promise<void> {
@@ -911,6 +939,12 @@ function editorComPenaltis(opcoes: {
   erro: string | null;
   aoSalvar: (evento: SubmitEvent) => void;
   aoCancelar: () => void;
+  /** No mata-mata: a escolha entre partida jogada e W.O., acima dos gols. */
+  acima?: HTMLElement[];
+  /** Num W.O. não há pênaltis: a linha deles some. */
+  semPenaltis?: boolean;
+  /** Botões a mais, entre Salvar e Cancelar (apagar placar, desmarcar W.O.). */
+  acoesExtras?: (HTMLElement | false)[];
 }): HTMLElement {
   const { nomePrimeiro, nomeSegundo, placar, penaltis } = opcoes;
   const campo = (nome: string, rotulo: string, valor: number | undefined) =>
@@ -927,6 +961,7 @@ function editorComPenaltis(opcoes: {
   const form = el(
     "form",
     { class: "editor-placar", novalidate: true },
+    ...(opcoes.acima ?? []),
     el(
       "div",
       { class: "partida" },
@@ -940,6 +975,7 @@ function editorComPenaltis(opcoes: {
       ),
       el("span", { class: "lado lado-segundo" }, nomeSegundo),
     ),
+    !opcoes.semPenaltis &&
     el(
       "div",
       { class: "partida penaltis" },
@@ -958,6 +994,7 @@ function editorComPenaltis(opcoes: {
       "div",
       { class: "acoes" },
       el("button", { class: "botao", type: "submit", disabled: tela.enviando }, "Salvar placar"),
+      ...(opcoes.acoesExtras ?? []),
       botaoTexto("Cancelar", opcoes.aoCancelar),
     ),
   );
@@ -1042,7 +1079,7 @@ function secaoMataMata(estado: EstadoTorneio): HTMLElement {
       "p",
       { class: "suave" },
       podeEditar(estado)
-        ? "Toque numa partida para lançar ou corrigir o placar. Se empatar, lance também os pênaltis."
+        ? "Toque numa partida para lançar ou corrigir o placar, ou marcar W.O. Se empatar, lance também os pênaltis."
         : "Cada partida elimina o perdedor; o vencedor avança para a fase seguinte.",
     ),
     ...fases.map((fase) => faseDaChave(estado, fase)),
@@ -1078,14 +1115,43 @@ function linhaPartidaDaChave(estado: EstadoTorneio, partida: PartidaDaChave): HT
   const definida = partida.primeiro !== null && partida.segundo !== null;
 
   if (organizador && definida && tela.editandoChaveId === partida.id) {
+    const opcao = (texto: string, ausenteId: string | null) => {
+      const botao = el(
+        "button",
+        { type: "button", class: "opcao-wo", "aria-pressed": tela.woEditando === ausenteId ? "true" : "false" },
+        texto,
+      );
+      botao.addEventListener("click", () => escolherWODaChave(partida, ausenteId));
+      return botao;
+    };
+    const escolha = el(
+      "div",
+      { class: "escolha-wo", role: "group", "aria-label": "Como foi a partida" },
+      opcao("Jogada", null),
+      opcao(`W.O. de ${nomePrimeiro}`, partida.primeiro),
+      opcao(`W.O. de ${nomeSegundo}`, partida.segundo),
+    );
+    const dica =
+      tela.woEditando !== null &&
+      el(
+        "p",
+        { class: "suave dica-wo" },
+        `${nomeDoParticipante(estado, tela.woEditando)} não jogou. O placar pode ser alterado, mas o adversário avança, sem pênaltis.`,
+      );
     return editorComPenaltis({
       nomePrimeiro,
       nomeSegundo,
-      placar: partida.placar,
+      placar: tela.golsSugeridos ?? partida.placar,
       penaltis: partida.penaltis,
       erro: tela.erroChave,
       aoSalvar: (e) => void aoSalvarPlacarDaChave(e, partida.id),
-      aoCancelar: () => atualizar({ editandoChaveId: null, erroChave: null }),
+      aoCancelar: () => atualizar({ ...CHAVE_FECHADA, erroChave: null }),
+      acima: dica ? [escolha, dica] : [escolha],
+      semPenaltis: tela.woEditando !== null,
+      acoesExtras: [
+        partida.wo !== null && botaoTexto("Desmarcar W.O.", () => void aoDesmarcarWODaChave(partida.id)),
+        partida.placar !== null && botaoTexto("Apagar placar", () => void aoApagarPlacarDaChave(partida.id)),
+      ],
     });
   }
 
@@ -1094,10 +1160,21 @@ function linhaPartidaDaChave(estado: EstadoTorneio, partida: PartidaDaChave): HT
       "span",
       { class: `lado ${classe}${id === null ? " lado-indefinido" : ""}${id !== null && id === partida.vencedor ? " vencedor" : ""}` },
       texto,
+      id !== null &&
+        partida.wo === id &&
+        el("span", { class: "marca-wo", title: `${texto} não jogou`, "aria-hidden": "true" }, "W.O."),
     );
+  const ausente = partida.wo === null ? null : nomeDoParticipante(estado, partida.wo);
   const conteudo = [
     lado(partida.primeiro, nomePrimeiro, "lado-primeiro"),
-    el("span", { class: partida.placar ? "placar" : "placar placar-pendente" }, textoDoPlacar(partida)),
+    el(
+      "span",
+      {
+        class: partida.placar ? "placar" : "placar placar-pendente",
+        ...(ausente && { "aria-label": `${textoDoPlacar(partida)}, W.O.: ${ausente} não jogou` }),
+      },
+      textoDoPlacar(partida),
+    ),
     lado(partida.segundo, nomeSegundo, "lado-segundo"),
   ];
   const classe = `partida${partida.placar ? "" : " pendente"}`;
@@ -1112,7 +1189,7 @@ function linhaPartidaDaChave(estado: EstadoTorneio, partida: PartidaDaChave): HT
     },
     ...conteudo,
   );
-  botao.addEventListener("click", () => abrirPlacarDaChave(partida.id));
+  botao.addEventListener("click", () => abrirPlacarDaChave(partida));
   return el("li", {}, rotulo, botao);
 }
 

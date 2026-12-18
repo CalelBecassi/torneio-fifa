@@ -17,10 +17,14 @@ import {
 import {
   campeaoDe,
   comPlacar,
+  comWO,
+  semResultado,
+  semWO,
   fasesDe,
   montarChave,
   ordemComFolgas,
   type ChaveDoMataMata,
+  type FalhaNaChave,
   type FaseDaChave,
 } from "./mata-mata";
 
@@ -367,7 +371,10 @@ export function lerEstado(guardado: unknown): EstadoTorneio {
       ? bruto.desempatesDosGrupos.map((d) => ({ ...d, sorteio: d.sorteio ?? null }))
       : [],
     // Torneios guardados antes do mata-mata não têm a chave.
-    chave: bruto.chave ?? null,
+    // Chaves guardadas antes do W.O. no mata-mata não têm esse campo.
+    chave: bruto.chave
+      ? { ...bruto.chave, partidas: bruto.chave.partidas.map((p) => ({ ...p, wo: p.wo ?? null })) }
+      : null,
   };
 }
 
@@ -547,12 +554,50 @@ export const lancarPlacarDoMataMata = alteracao(function lancarPlacarDoMataMata(
   golsSegundo: number,
   penaltis: Placar | null = null,
 ): Resultado {
+  return alterarChave(estado, (chave) => comPlacar(chave, partidaId, { primeiro: golsPrimeiro, segundo: golsSegundo }, penaltis));
+});
+
+/** Aplica uma mudança à chave de um mata-mata em andamento; as regras da mudança ficam em mata-mata.ts. */
+function alterarChave(estado: EstadoTorneio, mudanca: (chave: ChaveDoMataMata) => ChaveDoMataMata | FalhaNaChave): Resultado {
   if (estado.status !== "em-andamento" || !estado.chave) {
     return falha("torneio-nao-comecou", "Os placares só podem ser lançados depois que o torneio começa.");
   }
-  const chave = comPlacar(estado.chave, partidaId, { primeiro: golsPrimeiro, segundo: golsSegundo }, penaltis);
+  const chave = mudanca(estado.chave);
   if ("codigo" in chave) return { ok: false, erro: chave };
   return sucesso({ ...estado, chave });
+}
+
+/**
+ * Marca W.O. numa partida do mata-mata: o adversário de quem não jogou vence e avança, sem
+ * pênaltis. Sem gols informados, usa o placar padrão (3 x 0 para o adversário). Segue a mesma
+ * regra de correção dos placares: trocar o vencedor só vale enquanto a partida seguinte não tem placar.
+ */
+export const marcarWODoMataMata = alteracao(function marcarWODoMataMata(
+  estado: EstadoTorneio,
+  partidaId: string,
+  ausenteId: string,
+  golsPrimeiro?: number,
+  golsSegundo?: number,
+): Resultado {
+  const placar =
+    golsPrimeiro === undefined || golsSegundo === undefined ? null : { primeiro: golsPrimeiro, segundo: golsSegundo };
+  return alterarChave(estado, (chave) => comWO(chave, partidaId, ausenteId, placar));
+});
+
+/**
+ * Desmarca o W.O. de uma partida do mata-mata: ela volta a não jogada e o vencedor sai da
+ * partida seguinte, o que só é aceito enquanto aquela ainda não tem placar.
+ */
+export const desmarcarWODoMataMata = alteracao(function desmarcarWODoMataMata(estado: EstadoTorneio, partidaId: string): Resultado {
+  return alterarChave(estado, (chave) => semWO(chave, partidaId));
+});
+
+/**
+ * Apaga o placar (e os pênaltis ou o W.O.) de uma partida do mata-mata: o vencedor sai da
+ * partida seguinte, o que só é aceito enquanto aquela ainda não tem placar.
+ */
+export const apagarPlacarDoMataMata = alteracao(function apagarPlacarDoMataMata(estado: EstadoTorneio, partidaId: string): Resultado {
+  return alterarChave(estado, (chave) => semResultado(chave, partidaId));
 });
 
 export function rodadas(estado: EstadoTorneio): readonly Rodada[] {
@@ -663,7 +708,7 @@ export const lancarPlacar = alteracao(function lancarPlacar(
 });
 
 /** O placar sugerido para um W.O.: 3 x 0 para o adversário de quem não jogou. */
-export function placarPadraoDoWO(partida: Partida, ausenteId: string): Placar {
+export function placarPadraoDoWO(partida: { primeiro: string | null }, ausenteId: string): Placar {
   return partida.primeiro === ausenteId ? { primeiro: 0, segundo: 3 } : { primeiro: 3, segundo: 0 };
 }
 
