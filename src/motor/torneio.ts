@@ -45,6 +45,9 @@ export interface Rodada {
   folga: string | null;
 }
 
+/** turno-unico: cada par se enfrenta uma vez. turno-e-returno: cada par se enfrenta duas vezes. */
+export type Modalidade = "turno-unico" | "turno-e-returno";
+
 /** inscricoes: a lista de participantes ainda pode mudar. em-andamento: as rodadas foram geradas. */
 export type Fase = "inscricoes" | "em-andamento";
 
@@ -53,6 +56,7 @@ export interface EstadoTorneio {
   /** Versão do formato do estado, para migrações futuras. */
   versao: 1;
   nome: string;
+  modalidade: Modalidade;
   fase: Fase;
   participantes: Participante[];
   /** Número usado para gerar o id do próximo participante. */
@@ -95,12 +99,13 @@ function sucesso(estado: EstadoTorneio): Resultado {
 // ── Torneio ──────────────────────────────────────────────────────────────
 
 /** Cria um torneio novo. O nome é obrigatório e espaços nas pontas são removidos. */
-export function criarTorneio(nome: string): Resultado {
+export function criarTorneio(nome: string, modalidade: Modalidade = "turno-unico"): Resultado {
   const nomeLimpo = nome.trim();
   if (nomeLimpo === "") return falha("nome-obrigatorio", "Dê um nome ao torneio.");
   return sucesso({
     versao: 1,
     nome: nomeLimpo,
+    modalidade,
     fase: "inscricoes",
     participantes: [],
     proximoIdParticipante: 1,
@@ -119,6 +124,8 @@ export function lerEstado(guardado: unknown): EstadoTorneio {
   return {
     versao: 1,
     nome: String(bruto.nome ?? ""),
+    // Torneios criados antes da escolha de modalidade eram todos de turno único.
+    modalidade: bruto.modalidade === "turno-e-returno" ? "turno-e-returno" : "turno-unico",
     fase: bruto.fase === "em-andamento" ? "em-andamento" : "inscricoes",
     participantes,
     proximoIdParticipante: Math.max(bruto.proximoIdParticipante ?? 1, maiorId + 1),
@@ -128,6 +135,10 @@ export function lerEstado(guardado: unknown): EstadoTorneio {
       partidas: rodada.partidas.map((partida) => ({ ...partida, placar: partida.placar ?? null })),
     })),
   };
+}
+
+export function modalidadeDoTorneio(estado: EstadoTorneio): Modalidade {
+  return estado.modalidade;
 }
 
 export function faseDoTorneio(estado: EstadoTorneio): Fase {
@@ -177,6 +188,26 @@ function gerarTurno(ids: readonly string[]): Rodada[] {
 }
 
 /**
+ * O segundo turno: repete os confrontos do primeiro, na mesma ordem, depois dele.
+ * Os lados se invertem, para quem apareceu primeiro aparecer em segundo.
+ */
+function gerarReturno(turno: readonly Rodada[]): Rodada[] {
+  return turno.map((rodada) => {
+    const numero = rodada.numero + turno.length;
+    return {
+      numero,
+      folga: rodada.folga,
+      partidas: rodada.partidas.map((partida, i) => ({
+        id: `r${numero}-${i + 1}`,
+        primeiro: partida.segundo,
+        segundo: partida.primeiro,
+        placar: null,
+      })),
+    };
+  });
+}
+
+/**
  * Inicia o torneio: sorteia a ordem dos confrontos, gera as rodadas e trava a lista
  * de participantes. Precisa de pelo menos 2 participantes.
  */
@@ -189,7 +220,9 @@ export function iniciarTorneio(estado: EstadoTorneio, aleatorio: Aleatorio): Res
     estado.participantes.map((p) => p.id),
     aleatorio,
   );
-  return sucesso({ ...estado, fase: "em-andamento", rodadas: gerarTurno(sorteados) });
+  const turno = gerarTurno(sorteados);
+  const geradas = estado.modalidade === "turno-e-returno" ? [...turno, ...gerarReturno(turno)] : turno;
+  return sucesso({ ...estado, fase: "em-andamento", rodadas: geradas });
 }
 
 export function rodadas(estado: EstadoTorneio): readonly Rodada[] {
