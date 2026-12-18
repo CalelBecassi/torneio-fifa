@@ -2,6 +2,16 @@
 // O vocabulário segue o GLOSSARY.md.
 
 import {
+  MINIMO_POR_GRUPO,
+  distribuirEmGrupos,
+  gerarRodadasDosGrupos,
+  gruposComClassificacao,
+  rodadasComFolgas,
+  type Grupo,
+  type GrupoComClassificacao,
+  type RodadaDosGrupos,
+} from "./grupos";
+import {
   campeaoDe,
   comPlacar,
   ehPotenciaDeDois,
@@ -10,6 +20,9 @@ import {
   type ChaveDoMataMata,
   type FaseDaChave,
 } from "./mata-mata";
+
+
+export type { FolgaDeGrupo, Grupo, GrupoComClassificacao, PartidaDeGrupo, RodadaDosGrupos } from "./grupos";
 
 export type { ChaveDoMataMata, FaseDaChave, PartidaDaChave } from "./mata-mata";
 
@@ -64,15 +77,21 @@ export type Modalidade = "turno-unico" | "turno-e-returno";
 
 /**
  * Como o torneio é disputado. pontos-corridos: todos contra todos, em rodadas.
- * mata-mata: chave eliminatória sorteada no início. (Grupos e mata-mata vem depois.)
+ * mata-mata: chave eliminatória sorteada no início. grupos-e-mata-mata: grupos sorteados
+ * no início, cada um em pontos corridos interno (o mata-mata depois dos grupos vem depois).
  */
-export type Formato = "pontos-corridos" | "mata-mata";
+export type Formato = "pontos-corridos" | "mata-mata" | "grupos-e-mata-mata";
+
+/** Quantos grupos tem um torneio de grupos e mata-mata. */
+export type NumeroDeGrupos = 2 | 4 | 8;
 
 /** O que o organizador escolhe ao criar o torneio e pode alterar durante as inscrições. */
 export interface EscolhasDoTorneio {
   formato: Formato;
   /** Só tem efeito nos formatos com rodadas; nos demais fica guardada, sem uso. */
   modalidade: Modalidade;
+  /** Só tem efeito nos grupos e mata-mata; nos demais fica guardado, sem uso. */
+  numeroDeGrupos: NumeroDeGrupos;
 }
 
 /**
@@ -88,12 +107,19 @@ export interface EstadoTorneio {
   nome: string;
   formato: Formato;
   modalidade: Modalidade;
+  /** Nos grupos e mata-mata; guardado (sem uso) nos demais formatos. */
+  numeroDeGrupos: NumeroDeGrupos;
   status: StatusDoTorneio;
   participantes: Participante[];
   /** Número usado para gerar o id do próximo participante. */
   proximoIdParticipante: number;
-  /** Geradas (com o sorteio já aplicado) ao iniciar; nunca recalculadas. */
+  /**
+   * Geradas (com o sorteio já aplicado) ao iniciar; nunca recalculadas. Nos grupos e
+   * mata-mata, as rodadas de todos os grupos, numeradas em conjunto.
+   */
   rodadas: Rodada[];
+  /** Nos grupos e mata-mata, os grupos sorteados ao iniciar; nunca refeitos. Vazio nos demais. */
+  grupos: Grupo[];
   /** A escolha do organizador para o empate no 1º lugar; null enquanto não escolheu. */
   desempate: DesempateDePosicao | null;
   /** No mata-mata, a chave sorteada ao iniciar, com os resultados; nunca refeita. null nos demais formatos e antes de iniciar. */
@@ -172,6 +198,7 @@ export type CodigoDeErro =
   | "chave-sem-folgas"
   | "partida-indefinida"
   | "partida-seguinte-jogada"
+  | "numero-de-grupos-invalido"
   | "torneio-nao-comecou"
   | "partida-inexistente"
   | "placar-invalido"
@@ -221,7 +248,12 @@ function alteracao<A extends unknown[]>(
 
 // ── Torneio ──────────────────────────────────────────────────────────────
 
-const ESCOLHAS_PADRAO: EscolhasDoTorneio = { formato: "pontos-corridos", modalidade: "turno-unico" };
+const ESCOLHAS_PADRAO: EscolhasDoTorneio = { formato: "pontos-corridos", modalidade: "turno-unico", numeroDeGrupos: 2 };
+
+const NUMERO_DE_GRUPOS_INVALIDO: ErroDeRegra = {
+  codigo: "numero-de-grupos-invalido",
+  mensagem: "Escolha 2, 4 ou 8 grupos.",
+};
 
 /**
  * Cria um torneio novo. O nome é obrigatório e espaços nas pontas são removidos.
@@ -230,16 +262,19 @@ const ESCOLHAS_PADRAO: EscolhasDoTorneio = { formato: "pontos-corridos", modalid
 export function criarTorneio(nome: string, escolhas: Partial<EscolhasDoTorneio> = {}): Resultado {
   const nomeLimpo = nome.trim();
   if (nomeLimpo === "") return falha("nome-obrigatorio", "Dê um nome ao torneio.");
-  const { formato, modalidade } = { ...ESCOLHAS_PADRAO, ...escolhas };
+  const { formato, modalidade, numeroDeGrupos } = { ...ESCOLHAS_PADRAO, ...escolhas };
+  if (!numeroDeGruposValido(numeroDeGrupos)) return { ok: false, erro: NUMERO_DE_GRUPOS_INVALIDO };
   return sucesso({
     versao: 2,
     nome: nomeLimpo,
     formato,
     modalidade,
+    numeroDeGrupos,
     status: "inscricoes",
     participantes: [],
     proximoIdParticipante: 1,
     rodadas: [],
+    grupos: [],
     desempate: null,
     chave: null,
   });
@@ -265,7 +300,7 @@ export function criarNovoTorneio(
   return criarTorneio(nome, escolhas);
 }
 
-/** Altera o formato e/ou a modalidade. Só durante as inscrições: depois de iniciar, ficam fixos. */
+/** Altera o formato, a modalidade e/ou o número de grupos. Só durante as inscrições: depois de iniciar, ficam fixos. */
 export const alterarEscolhas = alteracao(function alterarEscolhas(
   estado: EstadoTorneio,
   escolhas: Partial<EscolhasDoTorneio>,
@@ -273,10 +308,13 @@ export const alterarEscolhas = alteracao(function alterarEscolhas(
   if (estado.status !== "inscricoes") {
     return falha("torneio-ja-comecou", "O torneio já começou: o formato e a modalidade não podem mais mudar.");
   }
+  const numeroDeGrupos = escolhas.numeroDeGrupos ?? estado.numeroDeGrupos;
+  if (!numeroDeGruposValido(numeroDeGrupos)) return { ok: false, erro: NUMERO_DE_GRUPOS_INVALIDO };
   return sucesso({
     ...estado,
     formato: escolhas.formato ?? estado.formato,
     modalidade: escolhas.modalidade ?? estado.modalidade,
+    numeroDeGrupos,
   });
 });
 
@@ -295,6 +333,8 @@ export function lerEstado(guardado: unknown): EstadoTorneio {
     formato: lerFormato(bruto.formato),
     // Torneios criados antes da escolha de modalidade eram todos de turno único.
     modalidade: lerModalidade(bruto.modalidade),
+    // Torneios guardados antes dos grupos e mata-mata não têm o número de grupos.
+    numeroDeGrupos: lerNumeroDeGrupos(bruto.numeroDeGrupos),
     // Torneios guardados antes da renomeação têm o status no campo "fase".
     status: lerStatus(bruto.status ?? (bruto as { fase?: unknown }).fase),
     participantes,
@@ -304,6 +344,8 @@ export function lerEstado(guardado: unknown): EstadoTorneio {
       // Partidas guardadas antes dos placares ou do W.O. não têm esses campos.
       partidas: rodada.partidas.map((partida) => ({ ...partida, placar: partida.placar ?? null, wo: partida.wo ?? null })),
     })),
+    // Torneios guardados antes dos grupos e mata-mata não têm grupos.
+    grupos: Array.isArray(bruto.grupos) ? bruto.grupos : [],
     // Torneios guardados antes do desempate do 1º lugar não têm o campo.
     // Desempates guardados antes do sorteio de desempate não têm o resultado do sorteio.
     // Desempates guardados antes da generalização não têm a posição: eram todos do 1º lugar.
@@ -320,14 +362,24 @@ export function lerModalidade(escolhida: unknown): Modalidade {
   return escolhida === "turno-e-returno" ? "turno-e-returno" : "turno-unico";
 }
 
-/** Interpreta o formato escolhido (ou guardado): qualquer coisa que não seja mata-mata é pontos corridos. */
+/** Interpreta o formato escolhido (ou guardado): qualquer coisa desconhecida é pontos corridos. */
 export function lerFormato(escolhido: unknown): Formato {
-  return escolhido === "mata-mata" ? "mata-mata" : "pontos-corridos";
+  return escolhido === "mata-mata" || escolhido === "grupos-e-mata-mata" ? escolhido : "pontos-corridos";
+}
+
+/** Interpreta o número de grupos escolhido (ou guardado): qualquer coisa que não seja 4 ou 8 vira 2. */
+export function lerNumeroDeGrupos(escolhido: unknown): NumeroDeGrupos {
+  const numero = Number(escolhido);
+  return numeroDeGruposValido(numero) ? numero : 2;
+}
+
+function numeroDeGruposValido(numero: unknown): numero is NumeroDeGrupos {
+  return numero === 2 || numero === 4 || numero === 8;
 }
 
 /** Se o formato é disputado em rodadas, isto é, se a modalidade se aplica a ele. */
 export function formatoTemRodadas(formato: Formato): boolean {
-  return formato === "pontos-corridos";
+  return formato === "pontos-corridos" || formato === "grupos-e-mata-mata";
 }
 
 function lerStatus(guardado: unknown): StatusDoTorneio {
@@ -336,6 +388,10 @@ function lerStatus(guardado: unknown): StatusDoTorneio {
 
 export function formatoDoTorneio(estado: EstadoTorneio): Formato {
   return estado.formato;
+}
+
+export function numeroDeGruposDoTorneio(estado: EstadoTorneio): NumeroDeGrupos {
+  return estado.numeroDeGrupos;
 }
 
 export function modalidadeDoTorneio(estado: EstadoTorneio): Modalidade {
@@ -409,9 +465,21 @@ function gerarReturno(turno: readonly Rodada[]): Rodada[] {
   });
 }
 
-/** Quantos participantes o formato exige para iniciar: 4 no mata-mata (para haver semifinal), 2 nos pontos corridos. */
+/**
+ * Quantos participantes o formato exige para iniciar: 4 no mata-mata (para haver semifinal),
+ * 3 por grupo nos grupos e mata-mata e 2 nos pontos corridos.
+ */
 export function minimoDeParticipantes(estado: EstadoTorneio): number {
+  if (estado.formato === "grupos-e-mata-mata") return MINIMO_POR_GRUPO * estado.numeroDeGrupos;
   return estado.formato === "mata-mata" ? 4 : 2;
+}
+
+function mensagemDoMinimo(estado: EstadoTorneio, minimo: number): string {
+  if (estado.formato === "grupos-e-mata-mata") {
+    return `Cadastre pelo menos ${minimo} participantes para iniciar com ${estado.numeroDeGrupos} grupos (${MINIMO_POR_GRUPO} por grupo).`;
+  }
+  const noFormato = estado.formato === "mata-mata" ? " um mata-mata" : "";
+  return `Cadastre pelo menos ${minimo} participantes para iniciar${noFormato}.`;
 }
 
 /**
@@ -422,8 +490,7 @@ export const iniciarTorneio = alteracao(function iniciarTorneio(estado: EstadoTo
   if (estado.status !== "inscricoes") return falha("torneio-ja-comecou", "O torneio já começou.");
   const minimo = minimoDeParticipantes(estado);
   if (estado.participantes.length < minimo) {
-    const noFormato = estado.formato === "mata-mata" ? " um mata-mata" : "";
-    return falha("participantes-insuficientes", `Cadastre pelo menos ${minimo} participantes para iniciar${noFormato}.`);
+    return falha("participantes-insuficientes", mensagemDoMinimo(estado, minimo));
   }
   if (estado.formato === "mata-mata") {
     // Folgas (número de participantes que não é potência de 2) ainda não existem.
@@ -440,9 +507,16 @@ export const iniciarTorneio = alteracao(function iniciarTorneio(estado: EstadoTo
     estado.participantes.map((p) => p.id),
     aleatorio,
   );
-  const turno = gerarTurno(sorteados);
-  const geradas = estado.modalidade === "turno-e-returno" ? [...turno, ...gerarReturno(turno)] : turno;
-  return sucesso({ ...estado, status: "em-andamento", rodadas: geradas });
+  const gerarRodadas = (ids: readonly string[]) => {
+    const turno = gerarTurno(ids);
+    return estado.modalidade === "turno-e-returno" ? [...turno, ...gerarReturno(turno)] : turno;
+  };
+  if (estado.formato === "grupos-e-mata-mata") {
+    // Sem potes: a ordem sorteada é distribuída pelos grupos, e cada grupo é um pontos corridos interno.
+    const grupos = distribuirEmGrupos(sorteados, estado.numeroDeGrupos);
+    return sucesso({ ...estado, status: "em-andamento", grupos, rodadas: gerarRodadasDosGrupos(grupos, gerarRodadas) });
+  }
+  return sucesso({ ...estado, status: "em-andamento", rodadas: gerarRodadas(sorteados) });
 });
 
 /** As fases do mata-mata em ordem (da 1ª à final); vazia fora do mata-mata ou antes de iniciar. */
@@ -472,6 +546,25 @@ export const lancarPlacarDoMataMata = alteracao(function lancarPlacarDoMataMata(
 
 export function rodadas(estado: EstadoTorneio): readonly Rodada[] {
   return estado.rodadas;
+}
+
+// ── Grupos ───────────────────────────────────────────────────────────────
+
+/**
+ * Os grupos sorteados, na ordem das letras, cada um com a sua classificação (pontos e
+ * critérios de desempate, só com as partidas do grupo). Vazio antes de iniciar e fora
+ * dos grupos e mata-mata.
+ */
+export function gruposDoTorneio(estado: EstadoTorneio): GrupoComClassificacao[] {
+  return gruposComClassificacao(estado.grupos, estado.participantes, todasAsPartidas(estado), classificarPorCriterios);
+}
+
+/**
+ * As rodadas da fase de grupos, numeradas em conjunto: cada partida identificada pelo
+ * grupo e a folga de cada grupo com número ímpar de participantes.
+ */
+export function rodadasDosGrupos(estado: EstadoTorneio): RodadaDosGrupos[] {
+  return rodadasComFolgas(estado.grupos, estado.rodadas);
 }
 
 /** Todas as partidas do torneio, de todas as rodadas, na ordem das rodadas. */
@@ -604,8 +697,15 @@ export function classificacao(estado: EstadoTorneio): LinhaClassificacao[] {
 
 /** A classificação só pelos critérios, sem considerar o desempate do 1º lugar. */
 function classificacaoPorCriterios(estado: EstadoTorneio): LinhaClassificacao[] {
-  const partidas = todasAsPartidas(estado);
-  const linhas = estatisticas(estado.participantes, partidas);
+  return classificarPorCriterios(estado.participantes, todasAsPartidas(estado));
+}
+
+/** A classificação dos participantes dados, só pelos critérios, contando as partidas dadas. */
+function classificarPorCriterios(
+  participantes: readonly Participante[],
+  partidas: readonly Partida[],
+): LinhaClassificacao[] {
+  const linhas = estatisticas(participantes, partidas);
 
   // sort é estável: empatados mantêm a ordem de cadastro.
   const ordenadas = [...linhas.values()].sort(compararPorCriterios);
@@ -854,6 +954,8 @@ function todasComPlacar(estado: EstadoTorneio): boolean {
 
 /** A classificação por critérios que o desempate considera: vazia enquanto falta placar em alguma partida. */
 function classificacaoParaDesempate(estado: EstadoTorneio): LinhaClassificacao[] {
+  // O desempate do 1º lugar é só dos pontos corridos (nos grupos, cada grupo tem o seu).
+  if (estado.formato !== "pontos-corridos") return [];
   if (estado.status === "inscricoes" || !todasComPlacar(estado)) return [];
   return classificacaoPorCriterios(estado);
 }
@@ -1060,7 +1162,8 @@ export const removerParticipante = alteracao(function removerParticipante(estado
 export function podeEncerrar(estado: EstadoTorneio): boolean {
   if (estado.status !== "em-andamento") return false;
   if (estado.formato === "mata-mata") return estado.chave !== null && campeaoDe(estado.chave) !== null;
-  if (!todasComPlacar(estado)) return false;
+  // O encerramento dos grupos e mata-mata ainda não existe.
+  if (estado.formato !== "pontos-corridos" || !todasComPlacar(estado)) return false;
   const { tipo } = situacaoDoDesempate(estado);
   return tipo === "sem-empate" || tipo === "resolvido";
 }
