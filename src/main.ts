@@ -9,7 +9,9 @@ import {
   encerrarTorneio,
   podeEncerrar,
   classificacao,
+  criarNovoTorneio,
   criarTorneio,
+  podeCriarNovoTorneio,
   escolherDesempate,
   lancarPlacar,
   lancarPlacarDoDesempate,
@@ -44,6 +46,7 @@ import {
   guardarNovoTorneio,
   sair,
   salvarTorneio,
+  substituirTorneioAtual,
   type TorneioGuardado,
 } from "./dados/supabase";
 import { el } from "./tela/el";
@@ -61,6 +64,8 @@ interface Tela {
   enviando: boolean;
   erroLogin: string | null;
   erroCriacao: string | null;
+  /** Depois do encerramento: o organizador abriu o formulário do novo torneio. */
+  criandoNovo: boolean;
   /** Participante cujo nome está sendo editado. */
   editandoId: string | null;
   erroParticipante: string | null;
@@ -87,6 +92,7 @@ const tela: Tela = {
   enviando: false,
   erroLogin: null,
   erroCriacao: null,
+  criandoNovo: false,
   editandoId: null,
   erroParticipante: null,
   editandoPartidaId: null,
@@ -143,10 +149,13 @@ async function aoMudarNoServidor(): Promise<void> {
     const torneio = await carregarTorneioAtual();
     if (JSON.stringify(torneio) === JSON.stringify(tela.torneio)) return;
     const editandoAindaExiste = torneio?.estado.participantes.some((p) => p.id === tela.editandoId) ?? false;
+    // Outro torneio passou a ser o atual (o organizador criou um novo): nada aberto continua valendo.
+    const outroTorneio = torneio?.id !== tela.torneio?.id;
     atualizar({
       torneio,
       falhaAoCarregar: false,
-      editandoId: editandoAindaExiste ? tela.editandoId : null,
+      editandoId: editandoAindaExiste && !outroTorneio ? tela.editandoId : null,
+      ...(outroTorneio ? { ...PLACAR_FECHADO, editandoDesempateId: null, criandoNovo: false } : {}),
     });
   } catch {
     atualizar({ falhaAoCarregar: true });
@@ -171,15 +180,20 @@ async function aoCriarTorneio(evento: SubmitEvent): Promise<void> {
   evento.preventDefault();
   const dados = new FormData(evento.target as HTMLFormElement);
   const modalidade: Modalidade = dados.get("modalidade") === "turno-e-returno" ? "turno-e-returno" : "turno-unico";
-  const resultado = criarTorneio(String(dados.get("nome") ?? ""), modalidade);
+  const nome = String(dados.get("nome") ?? "");
+  // Com um torneio no link, o novo o substitui (o motor só deixa depois do encerramento).
+  const anterior = tela.torneio;
+  const resultado = anterior ? criarNovoTorneio(anterior.estado, nome, modalidade) : criarTorneio(nome, modalidade);
   if (!resultado.ok) {
     atualizar({ erroCriacao: resultado.erro.mensagem });
     return;
   }
   atualizar({ enviando: true, erroCriacao: null });
   try {
-    const torneio = await guardarNovoTorneio(resultado.estado);
-    atualizar({ enviando: false, torneio });
+    const torneio = anterior
+      ? await substituirTorneioAtual(anterior.id, resultado.estado)
+      : await guardarNovoTorneio(resultado.estado);
+    atualizar({ enviando: false, torneio, criandoNovo: false, erroEncerramento: null });
   } catch {
     atualizar({ enviando: false, erroCriacao: "Não foi possível salvar. Tente de novo." });
   }
@@ -423,6 +437,8 @@ function conteudo(): HTMLElement {
     const estado = tela.torneio.estado;
     if (faseDoTorneio(estado) !== "inscricoes") {
       if (faseDoTorneio(estado) === "encerrado") main.append(secaoCampeao(estado));
+      const novoTorneio = secaoNovoTorneio(estado);
+      if (novoTorneio) main.append(novoTorneio);
       // A classificação já lista todos os participantes; a lista separada só serve nas inscrições.
       main.append(secaoClassificacao(estado));
       const desempate = secaoDesempate(estado);
@@ -515,6 +531,21 @@ function secaoCampeao(estado: EstadoTorneio): HTMLElement {
     el("p", { class: "campeao-titulo" }, ids.length > 1 ? "Campeões" : "Campeão"),
     el("p", { class: "campeao-nome" }, listaDeNomes(estado, ids)),
     ids.length > 1 && el("p", { class: "suave" }, "Posição dividida no 1º lugar."),
+  );
+}
+
+/** Depois do encerramento, o organizador pode criar outro torneio, que passa a ser o do link. */
+function secaoNovoTorneio(estado: EstadoTorneio): HTMLElement | null {
+  if (!tela.sessao || !podeCriarNovoTorneio(estado)) return null;
+  if (tela.criandoNovo) return formularioDeCriacao(true);
+  const botao = el("button", { class: "botao", type: "button" }, "Criar novo torneio");
+  botao.addEventListener("click", () => atualizar({ criandoNovo: true, erroCriacao: null }));
+  return el(
+    "section",
+    { class: "cartao" },
+    el("h2", { class: "titulo-secao" }, "Próximo torneio"),
+    el("p", { class: "suave" }, "Este torneio fica guardado e o link passa a mostrar o novo."),
+    el("div", { class: "acoes" }, botao),
   );
 }
 
@@ -1012,11 +1043,15 @@ function formularioDeLogin(): HTMLElement {
   return form;
 }
 
-function formularioDeCriacao(): HTMLElement {
+/** Formulário do torneio: o primeiro, ou (novo = true) o que substitui o encerrado no link. */
+function formularioDeCriacao(novo = false): HTMLElement {
+  const cancelar = novo && el("button", { class: "botao botao-secundario", type: "button", disabled: tela.enviando }, "Cancelar");
+  if (cancelar) cancelar.addEventListener("click", () => atualizar({ criandoNovo: false, erroCriacao: null }));
   const form = el(
     "form",
     { class: "cartao formulario", novalidate: true },
-    el("h2", {}, "Criar o torneio"),
+    el("h2", {}, novo ? "Criar novo torneio" : "Criar o torneio"),
+    novo && el("p", { class: "suave" }, "O torneio encerrado fica guardado e o link passa a mostrar o novo."),
     el(
       "label",
       {},
@@ -1035,6 +1070,7 @@ function formularioDeCriacao(): HTMLElement {
       "div",
       { class: "acoes" },
       el("button", { class: "botao", type: "submit", disabled: tela.enviando }, tela.enviando ? "Criando…" : "Criar torneio"),
+      cancelar,
     ),
   );
   form.addEventListener("submit", (e) => void aoCriarTorneio(e));
