@@ -12,6 +12,7 @@ import {
   lancarPlacar,
   lancarPlacarDoDesempateDoGrupo,
   lerEstado,
+  faseDeGruposEncerrada,
   campeoes,
   encerrarTorneio,
   lancarPlacarDoMataMata,
@@ -149,7 +150,8 @@ describe("encerrar a fase de grupos: montagem do mata-mata", () => {
     const [, b, c] = membros(estado, 0) as [string, string, string];
     const partida = partidaDoDesempate(estado);
     // c vence a partida de desempate e fica com o 2º lugar do grupo A.
-    estado = estadoDe(lancarPlacarDoDesempateDoGrupo(estado, partida.id, ...(partida.primeiro === c ? [3, 1] as const : [1, 3] as const)));
+    const [golsPrimeiro, golsSegundo] = partida.primeiro === c ? [3, 1] : [1, 3];
+    estado = estadoDe(lancarPlacarDoDesempateDoGrupo(estado, partida.id, golsPrimeiro!, golsSegundo!));
     estado = estadoDe(encerrarFaseDeGrupos(estado));
     const ids = confrontos(estado).flat();
     expect(ids).toContain(c);
@@ -280,5 +282,13 @@ describe("encerramento do torneio de grupos e mata-mata", () => {
     expect(statusDoTorneio(estado)).toBe("encerrado");
     expect(campeoes(estado)).toEqual([B[0]]);
     expect(gruposDoTorneio(estado)[0]!.classificacao.map((l) => l.participanteId)).toEqual([a, b, c]);
+  });
+});
+
+describe("consulta da fase de grupos encerrada", () => {
+  it("é falsa durante a fase de grupos e verdadeira depois do encerramento dela", () => {
+    const completo = jogarTodosOsGrupos(iniciado(6));
+    expect(faseDeGruposEncerrada(completo)).toBe(false);
+    expect(faseDeGruposEncerrada(estadoDe(encerrarFaseDeGrupos(completo)))).toBe(true);
   });
 });

@@ -602,7 +602,7 @@ export function chaveProvisoria(estado: EstadoTorneio): ConfrontoDaChave[] {
 }
 
 /** Nos grupos e mata-mata, a fase de grupos foi encerrada: o mata-mata já foi montado. */
-function faseDeGruposEncerrada(estado: EstadoTorneio): boolean {
+export function faseDeGruposEncerrada(estado: EstadoTorneio): boolean {
   return estado.formato === "grupos-e-mata-mata" && estado.chave !== null;
 }
 
