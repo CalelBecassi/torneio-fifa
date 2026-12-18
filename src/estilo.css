@@ -734,6 +734,36 @@ body {
   overflow-wrap: anywhere;
 }
 
+.podio {
+  list-style: none;
+  margin: 12px 0 4px;
+  padding: 0;
+  display: flex;
+  justify-content: center;
+  gap: 24px;
+  flex-wrap: wrap;
+}
+
+.podio li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.podio-titulo {
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--texto-suave);
+}
+
+.podio-nome {
+  font-size: 1.2rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
 /* ── Mata-mata ────────────────────────────────────────────────────────── */
 
 .numero-jogo {

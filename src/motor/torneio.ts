@@ -15,7 +15,7 @@ import {
   type RodadaDosGrupos,
 } from "./grupos";
 import {
-  campeaoDe,
+  comDecisaoDoTerceiro,
   comPlacar,
   comWO,
   semResultado,
@@ -23,16 +23,20 @@ import {
   fasesDe,
   montarChave,
   ordemComFolgas,
+  podioDe,
+  situacaoDoTerceiroDe,
   type ChaveDoMataMata,
   type FalhaNaChave,
   type FaseDaChave,
+  type Podio,
+  type SituacaoDoTerceiro,
 } from "./mata-mata";
 
 
 export { cruzamentoDosGrupos } from "./grupos";
 export type { ConfrontoDaChave, FolgaDeGrupo, Grupo, GrupoComClassificacao, PartidaDeGrupo, RodadaDosGrupos, VagaDaChave } from "./grupos";
 
-export type { ChaveDoMataMata, FaseDaChave, PartidaDaChave } from "./mata-mata";
+export type { ChaveDoMataMata, DecisaoDoTerceiro, FaseDaChave, PartidaDaChave, Podio, SituacaoDoTerceiro } from "./mata-mata";
 
 export interface Participante {
   /** Identificador estável: o nome pode mudar, o id não. */
@@ -225,7 +229,10 @@ export type CodigoDeErro =
   | "sem-sorteio-pendente"
   | "nao-pode-encerrar"
   | "torneio-encerrado"
-  | "torneio-nao-encerrado";
+  | "torneio-nao-encerrado"
+  | "decisao-do-terceiro-indisponivel"
+  | "decisao-do-terceiro-travada"
+  | "decisao-do-terceiro-pendente";
 
 export interface ErroDeRegra {
   codigo: CodigoDeErro;
@@ -377,8 +384,13 @@ export function lerEstado(guardado: unknown): EstadoTorneio {
       : [],
     // Torneios guardados antes do mata-mata não têm a chave.
     // Chaves guardadas antes do W.O. no mata-mata não têm esse campo.
+    // Chaves guardadas antes da disputa de 3º lugar não têm a decisão: fica como não tomada.
     chave: bruto.chave
-      ? { ...bruto.chave, partidas: bruto.chave.partidas.map((p) => ({ ...p, wo: p.wo ?? null })) }
+      ? {
+          ...bruto.chave,
+          partidas: bruto.chave.partidas.map((p) => ({ ...p, wo: p.wo ?? null })),
+          disputaDoTerceiro: bruto.chave.disputaDoTerceiro ?? null,
+        }
       : null,
   };
 }
@@ -571,6 +583,24 @@ function alterarChave(estado: EstadoTorneio, mudanca: (chave: ChaveDoMataMata) =
   if ("codigo" in chave) return { ok: false, erro: chave };
   return sucesso({ ...estado, chave });
 }
+
+/**
+ * A disputa de 3º lugar: se a decisão está pendente (as duas semifinais têm vencedor e a
+ * página deve perguntar), já foi tomada e ainda pode mudar, e a partida, quando haverá.
+ * A partida é lançada, corrigida, marcada como W.O. ou apagada pelas mesmas operações das
+ * outras partidas do mata-mata, com o id dela.
+ */
+export function situacaoDoTerceiroLugar(estado: EstadoTorneio): SituacaoDoTerceiro {
+  return estado.chave ? situacaoDoTerceiroDe(estado.chave) : { decisao: "indisponivel", podeDecidir: false, partida: null };
+}
+
+/**
+ * Decide se haverá disputa de 3º lugar entre os perdedores das semifinais. Pedida quando as
+ * duas semifinais têm vencedor; pode ser revista enquanto nem a final nem a disputa têm placar.
+ */
+export const decidirDisputaDoTerceiro = alteracao(function decidirDisputaDoTerceiro(estado: EstadoTorneio, havera: boolean): Resultado {
+  return alterarChave(estado, (chave) => comDecisaoDoTerceiro(chave, havera));
+});
 
 /**
  * Marca W.O. numa partida do mata-mata: o adversário de quem não jogou vence e avança, sem
@@ -1445,11 +1475,11 @@ export const removerParticipante = alteracao(function removerParticipante(estado
 /**
  * O torneio pode ser encerrado: nos pontos corridos, quando todas as partidas têm placar e
  * o 1º lugar está decidido; no mata-mata (inclusive o que vem depois da fase de grupos),
- * quando a final tem placar.
+ * quando a final e, se houver, a disputa de 3º lugar têm placar.
  */
 export function podeEncerrar(estado: EstadoTorneio): boolean {
   if (estado.status !== "em-andamento") return false;
-  if (temMataMata(estado)) return estado.chave !== null && campeaoDe(estado.chave) !== null;
+  if (temMataMata(estado)) return estado.chave !== null && podioDe(estado.chave) !== null;
   if (estado.formato !== "pontos-corridos" || !todasComPlacar(estado)) return false;
   const { tipo } = situacaoDoDesempate(estado);
   return tipo === "sem-empate" || tipo === "resolvido";
@@ -1465,7 +1495,7 @@ function motivoParaNaoEncerrar(estado: EstadoTorneio): string {
     return "Encerre a fase de grupos e jogue o mata-mata antes de encerrar o torneio.";
   }
   return temMataMata(estado)
-    ? "O mata-mata só pode ser encerrado quando a final tem placar."
+    ? "O mata-mata só pode ser encerrado quando a final e, se houver, a disputa de 3º lugar têm placar."
     : "O torneio só pode ser encerrado quando todas as partidas têm placar e o 1º lugar está decidido.";
 }
 
@@ -1483,12 +1513,21 @@ export const encerrarTorneio = alteracao(function encerrarTorneio(estado: Estado
 export function campeoes(estado: EstadoTorneio): string[] {
   if (estado.status !== "encerrado") return [];
   if (temMataMata(estado)) {
-    const campeao = estado.chave ? campeaoDe(estado.chave) : null;
-    return campeao ? [campeao] : [];
+    const premiados = podio(estado);
+    return premiados ? [premiados.campeao] : [];
   }
   const situacao = situacaoDoDesempate(estado);
   if (situacao.tipo === "resolvido") return [...situacao.campeoes];
   return classificacao(estado)
     .filter((l) => l.posicao === 1)
     .map((l) => l.participanteId);
+}
+
+/**
+ * O pódio do mata-mata, só depois do encerramento: campeão, vice e, se houve disputa de
+ * 3º lugar, o vencedor dela. Vale para qualquer torneio que termine num mata-mata; null nos demais.
+ */
+export function podio(estado: EstadoTorneio): Podio | null {
+  if (estado.status !== "encerrado" || !estado.chave) return null;
+  return podioDe(estado.chave);
 }

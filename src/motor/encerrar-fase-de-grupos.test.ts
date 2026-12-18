@@ -4,6 +4,9 @@ import {
   apagarPlacar,
   chaveProvisoria,
   criarTorneio,
+  decidirDisputaDoTerceiro,
+  podio,
+  situacaoDoTerceiroLugar,
   desempatesDosGrupos,
   encerrarFaseDeGrupos,
   fasesDaChave,
@@ -248,7 +251,7 @@ describe("encerramento do torneio de grupos e mata-mata", () => {
     expect(podeEncerrar(estado)).toBe(false);
   });
 
-  it("torneio completo com 4 grupos: grupos, desempate, quartas, semifinais e final até o campeão", () => {
+  it("torneio completo com 4 grupos: grupos, desempate, quartas, semifinais, disputa de 3º lugar e final até o pódio", () => {
     let estado = iniciado(12, 4);
     // Grupo A com empate em tudo no 2º lugar, decidido na partida de desempate.
     const [a, b, c] = membros(estado, 0) as [string, string, string];
@@ -277,13 +280,21 @@ describe("encerramento do torneio de grupos e mata-mata", () => {
     const [A, B] = [classificados(estado, 0), classificados(estado, 1)];
     expect([final.primeiro, final.segundo]).toEqual([A[0], B[0]]);
     expect(podeEncerrar(estado)).toBe(false);
+    // A disputa de 3º lugar funciona igual no mata-mata que vem depois dos grupos.
+    expect(situacaoDoTerceiroLugar(estado).decisao).toBe("pendente");
+    expect(lancarPlacarDoMataMata(estado, final.id, 1, 0)).toMatchObject({ ok: false, erro: { codigo: "decisao-do-terceiro-pendente" } });
+    estado = estadoDe(decidirDisputaDoTerceiro(estado, true));
+    const disputa = situacaoDoTerceiroLugar(estado).partida!;
     estado = venceNoMataMata(estado, final.id, final.segundo!, true);
+    expect(podeEncerrar(estado)).toBe(false);
+    estado = estadoDe(lancarPlacarDoMataMata(estado, disputa.id, 2, 0));
 
     expect(podeEncerrar(estado)).toBe(true);
     expect(campeoes(estado)).toEqual([]);
     estado = estadoDe(encerrarTorneio(estado));
     expect(statusDoTorneio(estado)).toBe("encerrado");
     expect(campeoes(estado)).toEqual([B[0]]);
+    expect(podio(estado)).toEqual({ campeao: B[0], vice: A[0], terceiro: disputa.primeiro });
     expect(gruposDoTorneio(estado)[0]!.classificacao.map((l) => l.participanteId)).toEqual([a, b, c]);
   });
 });
@@ -304,6 +315,7 @@ describe("as partidas do mata-mata depois dos grupos seguem as regras do mata-ma
     estado = venceNoMataMata(estado, semi2.id, semi2.primeiro!);
     const final = fasesDaChave(estado)[1]!.partidas[0]!;
     expect([final.primeiro, final.segundo]).toEqual([semi1.primeiro, semi2.primeiro]);
+    estado = estadoDe(decidirDisputaDoTerceiro(estado, false));
     estado = venceNoMataMata(estado, final.id, final.primeiro!);
     expect(lancarPlacarDoMataMata(estado, semi2.id, 0, 1)).toMatchObject({ ok: false, erro: { codigo: "partida-seguinte-jogada" } });
     estado = estadoDe(apagarPlacarDoMataMata(estado, final.id));

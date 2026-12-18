@@ -3,6 +3,7 @@ import {
   adicionarParticipante,
   campeoes,
   criarTorneio,
+  decidirDisputaDoTerceiro,
   encerrarTorneio,
   fasesDaChave,
   iniciarTorneio,
@@ -104,6 +105,7 @@ describe("folgas no mata-mata", () => {
       expect(partida.segundo).not.toBeNull();
       estado = estadoDe(lancarPlacarDoMataMata(estado, partida.id, 1, 0));
     }
+    estado = estadoDe(decidirDisputaDoTerceiro(estado, false));
     const [final] = fasesDaChave(estado)[2]!.partidas;
     estado = estadoDe(lancarPlacarDoMataMata(estado, final!.id, 3, 1));
     expect(campeoes(estadoDe(encerrarTorneio(estado)))).toEqual([final!.primeiro]);

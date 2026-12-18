@@ -34,6 +34,11 @@ export interface ChaveDoMataMata {
   ordem: (string | null)[];
   /** Um resultado por partida da chave, na ordem dos jogos. */
   partidas: ResultadoNaChave[];
+  /**
+   * A disputa de 3º lugar entre os perdedores das semifinais: null enquanto o organizador não
+   * decidiu, "sem-disputa" se decidiu não haver, ou o resultado da partida se decidiu haver.
+   */
+  disputaDoTerceiro: ResultadoNaChave | "sem-disputa" | null;
 }
 
 /** Uma partida da chave como a página mostra: participantes definidos ou de onde virão. */
@@ -110,7 +115,7 @@ export function montarChave(ordem: readonly (string | null)[]): ChaveDoMataMata 
   const participantes = ordem.filter((id) => id !== null).length;
   const partidas: ResultadoNaChave[] = [];
   for (let i = 1; i < participantes; i++) partidas.push({ id: `m${i}`, placar: null, penaltis: null, wo: null });
-  return { ordem: [...ordem], partidas };
+  return { ordem: [...ordem], partidas, disputaDoTerceiro: null };
 }
 
 /** O nome da fase pelo número de confrontos (jogos e folgas): 1 é a final, 2 a semifinal, e assim por diante. */
@@ -183,6 +188,9 @@ export interface FalhaNaChave {
     | "partida-indefinida"
     | "partida-seguinte-jogada"
     | "participante-inexistente"
+    | "decisao-do-terceiro-indisponivel"
+    | "decisao-do-terceiro-travada"
+    | "decisao-do-terceiro-pendente"
   >;
   mensagem: string;
 }
@@ -284,15 +292,19 @@ export function semWO(chave: ChaveDoMataMata, partidaId: string): ChaveDoMataMat
 
 /**
  * A regra de correção do mata-mata, comum a placar, W.O. e apagar: o vencedor ocupa seu
- * lugar na partida seguinte. Uma mudança que mantém o vencedor é sempre aceita; uma que
- * troca ou tira o vencedor só é aceita enquanto a partida seguinte ainda não tem placar.
+ * lugar na partida seguinte (e, nas semifinais, o perdedor ocupa o seu na disputa de 3º
+ * lugar). Uma mudança que mantém o vencedor é sempre aceita; uma que troca ou tira o
+ * vencedor só é aceita enquanto as partidas que dependem desta ainda não têm placar.
+ * A final só recebe placar depois da decisão sobre a disputa de 3º lugar, quando ela é pedida.
  */
 function comResultado(
   chave: ChaveDoMataMata,
   partidaId: string,
   novoResultado: (atual: PartidaDaChave) => ResultadoNaChave | FalhaNaChave,
 ): ChaveDoMataMata | FalhaNaChave {
-  const partidas = fasesDe(chave).flatMap((f) => f.partidas);
+  const fases = fasesDe(chave);
+  const disputa = disputaDoTerceiroEm(chave, fases);
+  const partidas = [...fases.flatMap((f) => f.partidas), ...(disputa ? [disputa] : [])];
   const atual = partidas.find((p) => p.id === partidaId);
   if (!atual) return { codigo: "partida-inexistente", mensagem: "Essa partida não existe." };
   if (atual.primeiro === null || atual.segundo === null) {
@@ -300,15 +312,24 @@ function comResultado(
   }
   const novo = novoResultado(atual);
   if ("codigo" in novo) return novo;
-  const seguinte = partidas.find((p) => p.origemDoPrimeiro === atual.numero || p.origemDoSegundo === atual.numero);
+  if (novo.placar && atual.id === finalDe(fases)?.id && situacaoDoTerceiroDe(chave).decisao === "pendente") {
+    return {
+      codigo: "decisao-do-terceiro-pendente",
+      mensagem: "Antes de lançar a final, decida se haverá disputa de 3º lugar.",
+    };
+  }
+  const seguinte = partidas.find(
+    (p) => p.placar && (p.origemDoPrimeiro === atual.numero || p.origemDoSegundo === atual.numero),
+  );
   const novoVencedor = vencedorDe(atual.primeiro, atual.segundo, novo.placar, novo.penaltis);
-  if (seguinte?.placar && atual.vencedor !== novoVencedor) {
+  if (seguinte && atual.vencedor !== novoVencedor) {
     const mudanca = novoVencedor === null ? "Essa partida ficaria sem vencedor" : "Essa correção muda o vencedor";
     return {
       codigo: "partida-seguinte-jogada",
       mensagem: `${mudanca}, mas o jogo ${seguinte.numero} já tem placar. Apague aquele placar antes.`,
     };
   }
+  if (atual === disputa) return { ...chave, disputaDoTerceiro: novo };
   return { ...chave, partidas: chave.partidas.map((p) => (p.id === partidaId ? novo : p)) };
 }
 
@@ -316,4 +337,127 @@ function comResultado(
 export function campeaoDe(chave: ChaveDoMataMata): string | null {
   const fases = fasesDe(chave);
   return fases[fases.length - 1]?.partidas[0]?.vencedor ?? null;
+}
+
+// ── Disputa de 3º lugar ──────────────────────────────────────────────────
+
+/** O id da partida da disputa de 3º lugar, que fica fora das fases da chave. */
+export const ID_DA_DISPUTA_DO_TERCEIRO = "terceiro";
+
+/**
+ * Em que pé está a decisão sobre a disputa de 3º lugar: indisponível enquanto as duas
+ * semifinais não têm vencedor (ou quando não há duas semifinais, ou a final já foi jogada
+ * sem a decisão), pendente quando a página deve perguntar, ou a decisão tomada.
+ */
+export type DecisaoDoTerceiro = "indisponivel" | "pendente" | "com-disputa" | "sem-disputa";
+
+export interface SituacaoDoTerceiro {
+  decisao: DecisaoDoTerceiro;
+  /** A decisão pode ser tomada ou revista: nem a final nem a disputa têm placar. */
+  podeDecidir: boolean;
+  /** A partida da disputa, quando o organizador decidiu que haverá; os lados são os perdedores das semifinais. */
+  partida: PartidaDaChave | null;
+}
+
+/** Os dois jogos da semifinal; null se a fase antes da final não tem dois jogos (há folga, ou não existe). */
+function semifinaisDe(fases: FaseDaChave[]): [PartidaDaChave, PartidaDaChave] | null {
+  const semifinal = fases[fases.length - 2];
+  if (!semifinal || semifinal.partidas.length !== 2) return null;
+  return [semifinal.partidas[0]!, semifinal.partidas[1]!];
+}
+
+function finalDe(fases: FaseDaChave[]): PartidaDaChave | null {
+  return fases[fases.length - 1]?.partidas[0] ?? null;
+}
+
+function perdedorDe(partida: PartidaDaChave): string | null {
+  if (partida.vencedor === null) return null;
+  return partida.vencedor === partida.primeiro ? partida.segundo : partida.primeiro;
+}
+
+/** A partida da disputa de 3º lugar, numerada depois da final; null se não haverá disputa (ou não foi decidido). */
+function disputaDoTerceiroEm(chave: ChaveDoMataMata, fases: FaseDaChave[]): PartidaDaChave | null {
+  const resultado = chave.disputaDoTerceiro;
+  const semifinais = semifinaisDe(fases);
+  if (resultado === null || resultado === "sem-disputa" || !semifinais) return null;
+  const [a, b] = semifinais;
+  const primeiro = perdedorDe(a);
+  const segundo = perdedorDe(b);
+  return {
+    id: resultado.id,
+    numero: chave.partidas.length + 1,
+    primeiro,
+    segundo,
+    // Aqui a origem é o jogo cujo perdedor ocupa o lado.
+    origemDoPrimeiro: a.numero,
+    origemDoSegundo: b.numero,
+    placar: resultado.placar,
+    penaltis: resultado.penaltis,
+    wo: resultado.wo,
+    vencedor: vencedorDe(primeiro, segundo, resultado.placar, resultado.penaltis),
+  };
+}
+
+export function situacaoDoTerceiroDe(chave: ChaveDoMataMata): SituacaoDoTerceiro {
+  const fases = fasesDe(chave);
+  const partida = disputaDoTerceiroEm(chave, fases);
+  const finalJogada = finalDe(fases)?.placar != null;
+  const semifinais = semifinaisDe(fases);
+  if (chave.disputaDoTerceiro === null || !semifinais) {
+    const pendente = semifinais !== null && semifinais.every((p) => p.vencedor !== null) && !finalJogada;
+    return { decisao: pendente ? "pendente" : "indisponivel", podeDecidir: pendente, partida: null };
+  }
+  return {
+    decisao: chave.disputaDoTerceiro === "sem-disputa" ? "sem-disputa" : "com-disputa",
+    podeDecidir: !finalJogada && !partida?.placar,
+    partida,
+  };
+}
+
+/**
+ * Decide (ou revê) se haverá disputa de 3º lugar. Só depois que as duas semifinais têm
+ * vencedor, e só enquanto nem a final nem a disputa têm placar.
+ */
+export function comDecisaoDoTerceiro(chave: ChaveDoMataMata, havera: boolean): ChaveDoMataMata | FalhaNaChave {
+  const situacao = situacaoDoTerceiroDe(chave);
+  if (situacao.decisao === "indisponivel") {
+    return {
+      codigo: "decisao-do-terceiro-indisponivel",
+      mensagem: "A disputa de 3º lugar só é decidida quando as duas semifinais têm vencedor.",
+    };
+  }
+  if (!situacao.podeDecidir) {
+    return {
+      codigo: "decisao-do-terceiro-travada",
+      mensagem: "A decisão sobre a disputa de 3º lugar não pode mais mudar: a final ou a disputa já tem placar. Apague o placar antes.",
+    };
+  }
+  const atual = chave.disputaDoTerceiro;
+  const disputa = havera
+    ? atual !== null && atual !== "sem-disputa"
+      ? atual
+      : { id: ID_DA_DISPUTA_DO_TERCEIRO, ...NAO_JOGADA }
+    : "sem-disputa";
+  return { ...chave, disputaDoTerceiro: disputa };
+}
+
+/** Os premiados do mata-mata: campeão e vice da final e, se houve disputa, o 3º lugar. */
+export interface Podio {
+  campeao: string;
+  vice: string;
+  /** O vencedor da disputa de 3º lugar; null quando não houve disputa. */
+  terceiro: string | null;
+}
+
+/**
+ * O pódio, quando a chave está concluída: a final tem vencedor e, se foi decidido haver
+ * disputa de 3º lugar, ela também. null enquanto falta alguma dessas partidas.
+ */
+export function podioDe(chave: ChaveDoMataMata): Podio | null {
+  const fases = fasesDe(chave);
+  const final = finalDe(fases);
+  if (!final || final.vencedor === null) return null;
+  const disputa = disputaDoTerceiroEm(chave, fases);
+  if (disputa && disputa.vencedor === null) return null;
+  return { campeao: final.vencedor, vice: perdedorDe(final)!, terceiro: disputa?.vencedor ?? null };
 }

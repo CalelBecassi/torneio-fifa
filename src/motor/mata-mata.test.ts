@@ -3,12 +3,14 @@ import {
   adicionarParticipante,
   campeoes,
   criarTorneio,
+  decidirDisputaDoTerceiro,
   encerrarTorneio,
   podeEncerrar,
   fasesDaChave,
   iniciarTorneio,
   lancarPlacarDoMataMata,
   lerEstado,
+  situacaoDoTerceiroLugar,
   type Aleatorio,
   type EstadoTorneio,
   type PartidaDaChave,
@@ -101,7 +103,9 @@ function partida(estado: EstadoTorneio, numero: number): PartidaDaChave {
     .find((p) => p.numero === numero)!;
 }
 
+/** Lança o placar; se a decisão sobre o 3º lugar estiver pendente, decide antes que não haverá disputa (tratada em terceiro-lugar.test.ts). */
 function jogar(estado: EstadoTorneio, numero: number, gols: [number, number], penaltis: Placar | null = null): EstadoTorneio {
+  if (situacaoDoTerceiroLugar(estado).decisao === "pendente") estado = estadoDe(decidirDisputaDoTerceiro(estado, false));
   return estadoDe(lancarPlacarDoMataMata(estado, partida(estado, numero).id, gols[0], gols[1], penaltis));
 }
 
