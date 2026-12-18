@@ -12,7 +12,13 @@ import {
   criarNovoTorneio,
   criarTorneio,
   desempateEmAndamentoOuResolvido,
+  alterarEscolhas,
+  formatoDoTorneio,
+  formatoTemRodadas,
+  lerFormato,
   lerModalidade,
+  minimoDeParticipantes,
+  modalidadeDoTorneio,
   podeCriarNovoTorneio,
   escolherDesempate,
   lancarPlacar,
@@ -33,6 +39,7 @@ import {
   type EscolhaDeDesempate,
   type EstadoTorneio,
   type FaseDoMataMata,
+  type Formato,
   type Modalidade,
   type Participante,
   type Placar,
@@ -68,6 +75,8 @@ interface Tela {
   erroCriacao: string | null;
   /** Depois do encerramento: o organizador abriu o formulário do novo torneio. */
   criandoNovo: boolean;
+  /** O formato marcado no formulário de criação: decide se a modalidade aparece. */
+  formatoNaCriacao: Formato;
   /** Participante cujo nome está sendo editado. */
   editandoId: string | null;
   erroParticipante: string | null;
@@ -95,6 +104,7 @@ const tela: Tela = {
   erroLogin: null,
   erroCriacao: null,
   criandoNovo: false,
+  formatoNaCriacao: "pontos-corridos",
   editandoId: null,
   erroParticipante: null,
   editandoPartidaId: null,
@@ -181,11 +191,15 @@ async function aoEntrar(evento: SubmitEvent): Promise<void> {
 async function aoCriarTorneio(evento: SubmitEvent): Promise<void> {
   evento.preventDefault();
   const dados = new FormData(evento.target as HTMLFormElement);
+  const formato = lerFormato(dados.get("formato"));
+  // Sem rodadas, o campo da modalidade nem aparece: fica o turno único.
   const modalidade = lerModalidade(dados.get("modalidade"));
   const nome = String(dados.get("nome") ?? "");
   // Com um torneio no link, o novo o substitui (o motor só deixa depois do encerramento).
   const anterior = tela.torneio;
-  const resultado = anterior ? criarNovoTorneio(anterior.estado, nome, modalidade) : criarTorneio(nome, modalidade);
+  const resultado = anterior
+    ? criarNovoTorneio(anterior.estado, nome, { formato, modalidade })
+    : criarTorneio(nome, { formato, modalidade });
   if (!resultado.ok) {
     atualizar({ erroCriacao: resultado.erro.mensagem });
     return;
@@ -195,7 +209,13 @@ async function aoCriarTorneio(evento: SubmitEvent): Promise<void> {
     const torneio = anterior
       ? await substituirTorneioAtual(anterior.id, resultado.estado)
       : await guardarNovoTorneio(resultado.estado);
-    atualizar({ enviando: false, torneio, criandoNovo: false, erroEncerramento: null });
+    atualizar({
+      enviando: false,
+      torneio,
+      criandoNovo: false,
+      formatoNaCriacao: "pontos-corridos",
+      erroEncerramento: null,
+    });
   } catch {
     atualizar({ enviando: false, erroCriacao: "Não foi possível salvar. Tente de novo." });
   }
@@ -360,7 +380,8 @@ function desenhar(): void {
   const digitado = new Map<string, string>();
   const marcados = new Map<string, string>();
   for (const campo of raiz.querySelectorAll<HTMLInputElement>("input[name]")) {
-    if (campo.type === "radio") {
+    // Opções que espelham o estado guardado são redesenhadas a partir dele, não do que estava marcado.
+    if (campo.type === "radio" && campo.dataset.doEstado === undefined) {
       if (campo.checked) marcados.set(campo.name, campo.value);
     } else digitado.set(campo.name, campo.value);
   }
@@ -397,7 +418,7 @@ function cabecalho(): HTMLElement {
   return el(
     "header",
     { class: "cabecalho" },
-    el("p", { class: "sobretitulo" }, "⚽ Torneio de pontos corridos"),
+    el("p", { class: "sobretitulo" }, `⚽ ${tela.torneio ? descricaoDoFormato(tela.torneio.estado) : "Torneio FIFA"}`),
     el("h1", { class: "titulo" }, titulo),
   );
 }
@@ -439,7 +460,18 @@ function conteudo(): HTMLElement {
     main.append(tela.sessao ? formularioDeCriacao() : vazio("O organizador ainda não criou o torneio."));
   } else {
     const estado = tela.torneio.estado;
-    if (statusDoTorneio(estado) !== "inscricoes") {
+    if (statusDoTorneio(estado) !== "inscricoes" && formatoDoTorneio(estado) === "mata-mata") {
+      // A disputa do mata-mata ainda não existe: por enquanto só o aviso e a lista de participantes.
+      main.append(
+        el(
+          "section",
+          { class: "cartao" },
+          el("h2", { class: "titulo-secao" }, "Mata-mata"),
+          el("p", { class: "suave" }, "O torneio começou. A chave do mata-mata ainda não pode ser mostrada nesta versão."),
+        ),
+        secaoParticipantes(estado),
+      );
+    } else if (statusDoTorneio(estado) !== "inscricoes") {
       if (statusDoTorneio(estado) === "encerrado") main.append(secaoCampeao(estado));
       const novoTorneio = secaoNovoTorneio(estado);
       if (novoTorneio) main.append(novoTorneio);
@@ -451,6 +483,7 @@ function conteudo(): HTMLElement {
       if (encerramento) main.append(encerramento);
       main.append(secaoRodadas(estado));
     } else {
+      if (tela.sessao) main.append(secaoEscolhas(estado));
       main.append(secaoParticipantes(estado));
     }
   }
@@ -543,7 +576,9 @@ function secaoNovoTorneio(estado: EstadoTorneio): HTMLElement | null {
   if (!tela.sessao || !podeCriarNovoTorneio(estado)) return null;
   if (tela.criandoNovo) return formularioDeCriacao(true);
   const botao = el("button", { class: "botao", type: "button" }, "Criar novo torneio");
-  botao.addEventListener("click", () => atualizar({ criandoNovo: true, erroCriacao: null }));
+  botao.addEventListener("click", () =>
+    atualizar({ criandoNovo: true, formatoNaCriacao: "pontos-corridos", erroCriacao: null }),
+  );
   return el(
     "section",
     { class: "cartao" },
@@ -914,6 +949,7 @@ function secaoParticipantes(estado: EstadoTorneio): HTMLElement {
   const inscricoes = statusDoTorneio(estado) === "inscricoes";
   // Depois do início a lista trava: nem o organizador vê os controles de edição.
   const organizador = tela.sessao !== null && inscricoes;
+  const minimo = minimoDeParticipantes(estado);
 
   const secao = el(
     "section",
@@ -957,7 +993,7 @@ function secaoParticipantes(estado: EstadoTorneio): HTMLElement {
 
     const iniciar = el(
       "button",
-      { class: "botao botao-iniciar", type: "button", disabled: tela.enviando || lista.length < 2 },
+      { class: "botao botao-iniciar", type: "button", disabled: tela.enviando || lista.length < minimo },
       "Iniciar torneio",
     );
     iniciar.addEventListener("click", () => void aoIniciarTorneio());
@@ -969,8 +1005,8 @@ function secaoParticipantes(estado: EstadoTorneio): HTMLElement {
         el(
           "p",
           { class: "suave" },
-          lista.length < 2
-            ? "Cadastre pelo menos 2 participantes para iniciar."
+          lista.length < minimo
+            ? `Cadastre pelo menos ${minimo} participantes para iniciar.`
             : "Ao iniciar, os confrontos são sorteados e a lista de participantes não muda mais.",
         ),
       ),
@@ -1062,12 +1098,10 @@ function formularioDeCriacao(novo = false): HTMLElement {
       "Nome do torneio",
       el("input", { name: "nome", type: "text", placeholder: "Ex.: Torneio de Dezembro 2026", maxlength: "80" }),
     ),
-    el(
-      "fieldset",
-      { class: "modalidades" },
-      el("legend", {}, "Modalidade"),
-      opcaoDeModalidade("turno-unico", "Turno único", "Cada par se enfrenta uma vez.", true),
-      opcaoDeModalidade("turno-e-returno", "Turno e returno", "Cada par se enfrenta duas vezes.", false),
+    ...camposDeEscolha(
+      { formato: tela.formatoNaCriacao, modalidade: "turno-unico" },
+      { formato: "formato", modalidade: "modalidade" },
+      { aoMudarFormato: (formato) => atualizar({ formatoNaCriacao: formato }) },
     ),
     tela.erroCriacao && el("p", { class: "erro", role: "alert" }, tela.erroCriacao),
     el(
@@ -1081,12 +1115,96 @@ function formularioDeCriacao(novo = false): HTMLElement {
   return form;
 }
 
-function opcaoDeModalidade(valor: Modalidade, titulo: string, descricao: string, padrao: boolean): HTMLElement {
+const NOMES_DOS_FORMATOS: Record<Formato, string> = { "pontos-corridos": "Pontos corridos", "mata-mata": "Mata-mata" };
+const NOMES_DAS_MODALIDADES: Record<Modalidade, string> = { "turno-unico": "Turno único", "turno-e-returno": "Turno e returno" };
+
+/** O formato do torneio, com a modalidade quando ela se aplica: "Pontos corridos · Turno único". */
+function descricaoDoFormato(estado: EstadoTorneio): string {
+  const formato = formatoDoTorneio(estado);
+  const nome = NOMES_DOS_FORMATOS[formato];
+  return formatoTemRodadas(formato) ? `${nome} · ${NOMES_DAS_MODALIDADES[modalidadeDoTorneio(estado)]}` : nome;
+}
+
+/**
+ * Os campos de formato e modalidade, usados na criação e nas inscrições. A modalidade só
+ * aparece quando o formato tem rodadas. doEstado: as opções espelham o torneio guardado.
+ */
+function camposDeEscolha(
+  escolhidas: { formato: Formato; modalidade: Modalidade },
+  nomes: { formato: string; modalidade: string },
+  acoes: {
+    aoMudarFormato: (formato: Formato) => void;
+    aoMudarModalidade?: (modalidade: Modalidade) => void;
+    doEstado?: boolean;
+  },
+): HTMLElement[] {
+  const grupo = <T extends string>(
+    legenda: string,
+    nome: string,
+    marcada: T,
+    opcoes: [T, string][],
+    aoMudar?: (valor: T) => void,
+  ) =>
+    el(
+      "fieldset",
+      { class: "modalidades" },
+      el("legend", {}, legenda),
+      ...opcoes.map(([valor, descricao]) => {
+        const input = el("input", {
+          type: "radio",
+          name: nome,
+          value: valor,
+          checked: valor === marcada,
+          disabled: acoes.doEstado === true && tela.enviando,
+          "data-do-estado": acoes.doEstado === true && "",
+        });
+        if (aoMudar) input.addEventListener("change", () => aoMudar(valor));
+        const titulo = { ...NOMES_DOS_FORMATOS, ...NOMES_DAS_MODALIDADES }[valor as Formato | Modalidade];
+        return el("label", { class: "opcao-modalidade" }, input, el("span", {}, el("strong", {}, titulo), " ", descricao));
+      }),
+    );
+  const formato = grupo<Formato>(
+    "Formato",
+    nomes.formato,
+    escolhidas.formato,
+    [
+      ["pontos-corridos", "Todos se enfrentam; campeão é quem fizer mais pontos."],
+      ["mata-mata", "Chave sorteada; quem perde sai, até a final."],
+    ],
+    acoes.aoMudarFormato,
+  );
+  if (!formatoTemRodadas(escolhidas.formato)) return [formato];
+  const modalidade = grupo<Modalidade>(
+    "Modalidade",
+    nomes.modalidade,
+    escolhidas.modalidade,
+    [
+      ["turno-unico", "Cada par se enfrenta uma vez."],
+      ["turno-e-returno", "Cada par se enfrenta duas vezes."],
+    ],
+    acoes.aoMudarModalidade,
+  );
+  return [formato, modalidade];
+}
+
+/** Nas inscrições, o organizador ainda pode trocar o formato e a modalidade; cada troca é salva na hora. */
+function secaoEscolhas(estado: EstadoTorneio): HTMLElement {
+  const alterar = (escolhas: { formato?: Formato; modalidade?: Modalidade }) =>
+    void alterarTorneio((atual) => alterarEscolhas(atual, escolhas));
   return el(
-    "label",
-    { class: "opcao-modalidade" },
-    el("input", { type: "radio", name: "modalidade", value: valor, checked: padrao }),
-    el("span", {}, el("strong", {}, titulo), " ", descricao),
+    "section",
+    { class: "cartao formulario" },
+    el("h2", { class: "titulo-secao" }, "Formato"),
+    ...camposDeEscolha(
+      { formato: formatoDoTorneio(estado), modalidade: modalidadeDoTorneio(estado) },
+      { formato: "formato-do-torneio", modalidade: "modalidade-do-torneio" },
+      {
+        aoMudarFormato: (formato) => alterar({ formato }),
+        aoMudarModalidade: (modalidade) => alterar({ modalidade }),
+        doEstado: true,
+      },
+    ),
+    el("p", { class: "suave" }, "Pode ser alterado até o torneio ser iniciado."),
   );
 }
 

@@ -51,6 +51,19 @@ export interface Rodada {
 export type Modalidade = "turno-unico" | "turno-e-returno";
 
 /**
+ * Como o torneio é disputado. pontos-corridos: todos contra todos, em rodadas.
+ * mata-mata: chave eliminatória sorteada no início. (Grupos e mata-mata vem depois.)
+ */
+export type Formato = "pontos-corridos" | "mata-mata";
+
+/** O que o organizador escolhe ao criar o torneio e pode alterar durante as inscrições. */
+export interface EscolhasDoTorneio {
+  formato: Formato;
+  /** Só tem efeito nos formatos com rodadas; nos demais fica guardada, sem uso. */
+  modalidade: Modalidade;
+}
+
+/**
  * inscricoes: a lista de participantes ainda pode mudar. em-andamento: as rodadas foram geradas.
  * encerrado: o organizador encerrou o torneio; nada mais pode ser alterado.
  */
@@ -59,8 +72,9 @@ export type StatusDoTorneio = "inscricoes" | "em-andamento" | "encerrado";
 /** Estado completo de um torneio, como é guardado e lido. */
 export interface EstadoTorneio {
   /** Versão do formato do estado, para migrações futuras. */
-  versao: 1;
+  versao: 2;
   nome: string;
+  formato: Formato;
   modalidade: Modalidade;
   status: StatusDoTorneio;
   participantes: Participante[];
@@ -190,13 +204,20 @@ function alteracao<A extends unknown[]>(
 
 // ── Torneio ──────────────────────────────────────────────────────────────
 
-/** Cria um torneio novo. O nome é obrigatório e espaços nas pontas são removidos. */
-export function criarTorneio(nome: string, modalidade: Modalidade = "turno-unico"): Resultado {
+const ESCOLHAS_PADRAO: EscolhasDoTorneio = { formato: "pontos-corridos", modalidade: "turno-unico" };
+
+/**
+ * Cria um torneio novo. O nome é obrigatório e espaços nas pontas são removidos.
+ * Sem escolhas, é de pontos corridos em turno único.
+ */
+export function criarTorneio(nome: string, escolhas: Partial<EscolhasDoTorneio> = {}): Resultado {
   const nomeLimpo = nome.trim();
   if (nomeLimpo === "") return falha("nome-obrigatorio", "Dê um nome ao torneio.");
+  const { formato, modalidade } = { ...ESCOLHAS_PADRAO, ...escolhas };
   return sucesso({
-    versao: 1,
+    versao: 2,
     nome: nomeLimpo,
+    formato,
     modalidade,
     status: "inscricoes",
     participantes: [],
@@ -218,13 +239,28 @@ export function podeCriarNovoTorneio(atual: EstadoTorneio): boolean {
 export function criarNovoTorneio(
   atual: EstadoTorneio,
   nome: string,
-  modalidade: Modalidade = "turno-unico",
+  escolhas: Partial<EscolhasDoTorneio> = {},
 ): Resultado {
   if (!podeCriarNovoTorneio(atual)) {
     return falha("torneio-nao-encerrado", "Encerre o torneio atual antes de criar um novo.");
   }
-  return criarTorneio(nome, modalidade);
+  return criarTorneio(nome, escolhas);
 }
+
+/** Altera o formato e/ou a modalidade. Só durante as inscrições: depois de iniciar, ficam fixos. */
+export const alterarEscolhas = alteracao(function alterarEscolhas(
+  estado: EstadoTorneio,
+  escolhas: Partial<EscolhasDoTorneio>,
+): Resultado {
+  if (estado.status !== "inscricoes") {
+    return falha("torneio-ja-comecou", "O torneio já começou: o formato e a modalidade não podem mais mudar.");
+  }
+  return sucesso({
+    ...estado,
+    formato: escolhas.formato ?? estado.formato,
+    modalidade: escolhas.modalidade ?? estado.modalidade,
+  });
+});
 
 /**
  * Lê um estado guardado, completando campos que versões antigas não tinham.
@@ -235,8 +271,10 @@ export function lerEstado(guardado: unknown): EstadoTorneio {
   const participantes = Array.isArray(bruto.participantes) ? bruto.participantes : [];
   const maiorId = participantes.reduce((maior, p) => Math.max(maior, Number(p.id.replace(/^p/, "")) || 0), 0);
   return {
-    versao: 1,
+    versao: 2,
     nome: String(bruto.nome ?? ""),
+    // Torneios guardados antes da escolha de formato (versão 1) eram todos de pontos corridos.
+    formato: lerFormato(bruto.formato),
     // Torneios criados antes da escolha de modalidade eram todos de turno único.
     modalidade: lerModalidade(bruto.modalidade),
     // Torneios guardados antes da renomeação têm o status no campo "fase".
@@ -262,8 +300,22 @@ export function lerModalidade(escolhida: unknown): Modalidade {
   return escolhida === "turno-e-returno" ? "turno-e-returno" : "turno-unico";
 }
 
+/** Interpreta o formato escolhido (ou guardado): qualquer coisa que não seja mata-mata é pontos corridos. */
+export function lerFormato(escolhido: unknown): Formato {
+  return escolhido === "mata-mata" ? "mata-mata" : "pontos-corridos";
+}
+
+/** Se o formato é disputado em rodadas, isto é, se a modalidade se aplica a ele. */
+export function formatoTemRodadas(formato: Formato): boolean {
+  return formato === "pontos-corridos";
+}
+
 function lerStatus(guardado: unknown): StatusDoTorneio {
   return guardado === "em-andamento" || guardado === "encerrado" ? guardado : "inscricoes";
+}
+
+export function formatoDoTorneio(estado: EstadoTorneio): Formato {
+  return estado.formato;
 }
 
 export function modalidadeDoTorneio(estado: EstadoTorneio): Modalidade {
@@ -337,14 +389,25 @@ function gerarReturno(turno: readonly Rodada[]): Rodada[] {
   });
 }
 
+/** Quantos participantes o formato exige para iniciar: 4 no mata-mata (para haver semifinal), 2 nos pontos corridos. */
+export function minimoDeParticipantes(estado: EstadoTorneio): number {
+  return estado.formato === "mata-mata" ? 4 : 2;
+}
+
 /**
  * Inicia o torneio: sorteia a ordem dos confrontos, gera as rodadas e trava a lista
  * de participantes. Precisa de pelo menos 2 participantes.
  */
 export const iniciarTorneio = alteracao(function iniciarTorneio(estado: EstadoTorneio, aleatorio: Aleatorio): Resultado {
   if (estado.status !== "inscricoes") return falha("torneio-ja-comecou", "O torneio já começou.");
-  if (estado.participantes.length < 2) {
-    return falha("participantes-insuficientes", "Cadastre pelo menos 2 participantes para iniciar.");
+  const minimo = minimoDeParticipantes(estado);
+  if (estado.participantes.length < minimo) {
+    const noFormato = estado.formato === "mata-mata" ? " um mata-mata" : "";
+    return falha("participantes-insuficientes", `Cadastre pelo menos ${minimo} participantes para iniciar${noFormato}.`);
+  }
+  if (estado.formato === "mata-mata") {
+    // O sorteio da chave e a disputa do mata-mata ainda não existem: o torneio só começa.
+    return sucesso({ ...estado, status: "em-andamento" });
   }
   const sorteados = embaralhar(
     estado.participantes.map((p) => p.id),
@@ -940,7 +1003,8 @@ export const removerParticipante = alteracao(function removerParticipante(estado
 
 /** O torneio pode ser encerrado quando todas as partidas têm placar e o 1º lugar está decidido. */
 export function podeEncerrar(estado: EstadoTorneio): boolean {
-  if (estado.status !== "em-andamento" || !todasComPlacar(estado)) return false;
+  // A disputa do mata-mata ainda não existe: por enquanto só pontos corridos pode ser encerrado.
+  if (estado.status !== "em-andamento" || estado.formato !== "pontos-corridos" || !todasComPlacar(estado)) return false;
   const { tipo } = situacaoDoDesempate(estado);
   return tipo === "sem-empate" || tipo === "resolvido";
 }
