@@ -38,6 +38,10 @@ _Evitar_: copa, estilo Copa do Mundo, fase de grupos (como nome do formato)
 Um conjunto de participantes que se enfrentam em pontos corridos entre si, no formato grupos e mata-mata.
 _Evitar_: chave, poule
 
+**Chave**:
+As partidas eliminatórias do mata-mata e o caminho de cada vencedor até a final, montadas uma vez a partir de uma ordem de participantes.
+_Evitar_: chaveamento, tabela do mata-mata, bracket
+
 **Disputa de 3º lugar**:
 Partida entre os dois perdedores das semifinais, jogada só se o organizador decidir, antes da final.
 _Evitar_: decisão do terceiro, disputa do bronze
