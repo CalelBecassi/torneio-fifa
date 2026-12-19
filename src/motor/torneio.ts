@@ -50,6 +50,7 @@ import {
   type SituacaoDoTerceiro,
 } from "./mata-mata";
 import { GOLS_INVALIDOS, golsValidos, placarPadraoDoWO, validarPlacarDoWO } from "./placar";
+import { gerarRodadas } from "./rodadas";
 import { embaralhar, type Aleatorio } from "./sorteio";
 
 export { desempateEmAndamentoOuResolvido } from "./desempate";
@@ -503,57 +504,6 @@ export function statusDoTorneio(estado: EstadoTorneio): StatusDoTorneio {
 // ── Início e rodadas ─────────────────────────────────────────────────────
 
 /**
- * Gera um turno de pontos corridos pelo método do círculo: o primeiro fica fixo e os
- * demais giram. Com número ímpar, uma vaga vazia vira a folga de cada rodada, então
- * cada participante folga exatamente uma vez.
- */
-function gerarTurno(ids: readonly string[]): Rodada[] {
-  const vagas: (string | null)[] = ids.length % 2 === 0 ? [...ids] : [...ids, null];
-  const total = vagas.length;
-  const rodadas: Rodada[] = [];
-  for (let r = 0; r < total - 1; r++) {
-    const partidas: Partida[] = [];
-    let folga: string | null = null;
-    for (let i = 0; i < total / 2; i++) {
-      const a = vagas[i]!;
-      const b = vagas[total - 1 - i]!;
-      if (a === null || b === null) {
-        folga = a ?? b;
-        continue;
-      }
-      // Alterna quem aparece primeiro, para ninguém ficar sempre do mesmo lado.
-      const [primeiro, segundo] = (r + i) % 2 === 0 ? [a, b] : [b, a];
-      partidas.push({ id: `r${r + 1}-${partidas.length + 1}`, primeiro, segundo, placar: null, wo: null });
-    }
-    rodadas.push({ numero: r + 1, partidas, folga });
-    // Gira todos menos o primeiro.
-    vagas.splice(1, 0, vagas.pop()!);
-  }
-  return rodadas;
-}
-
-/**
- * O segundo turno: repete as partidas do primeiro, na mesma ordem, depois dele.
- * Os lados se invertem, para quem apareceu primeiro aparecer em segundo.
- */
-function gerarReturno(turno: readonly Rodada[]): Rodada[] {
-  return turno.map((rodada) => {
-    const numero = rodada.numero + turno.length;
-    return {
-      numero,
-      folga: rodada.folga,
-      partidas: rodada.partidas.map((partida, i) => ({
-        id: `r${numero}-${i + 1}`,
-        primeiro: partida.segundo,
-        segundo: partida.primeiro,
-        placar: null,
-        wo: null,
-      })),
-    };
-  });
-}
-
-/**
  * Quantos participantes o formato exige para iniciar: 4 no mata-mata (para haver semifinal),
  * 3 por grupo nos grupos e mata-mata e 2 nos pontos corridos.
  */
@@ -592,16 +542,12 @@ export const iniciarTorneio = alteracao(function iniciarTorneio(estado: EstadoTo
     estado.participantes.map((p) => p.id),
     aleatorio,
   );
-  const gerarRodadas = (ids: readonly string[]) => {
-    const turno = gerarTurno(ids);
-    return estado.modalidade === "turno-e-returno" ? [...turno, ...gerarReturno(turno)] : turno;
-  };
   if (estado.formato === "grupos-e-mata-mata") {
     // Sem potes: a ordem sorteada é distribuída pelos grupos, e cada grupo é um pontos corridos interno.
     const grupos = distribuirEmGrupos(sorteados, estado.numeroDeGrupos);
-    return sucesso({ ...estado, status: "em-andamento", grupos, rodadas: gerarRodadasDosGrupos(grupos, gerarRodadas) });
+    return sucesso({ ...estado, status: "em-andamento", grupos, rodadas: gerarRodadasDosGrupos(grupos, estado.modalidade) });
   }
-  return sucesso({ ...estado, status: "em-andamento", rodadas: gerarRodadas(sorteados) });
+  return sucesso({ ...estado, status: "em-andamento", rodadas: gerarRodadas(sorteados, estado.modalidade) });
 });
 
 /** As fases do mata-mata em ordem (da 1ª à final); vazia fora do mata-mata ou antes de iniciar. */

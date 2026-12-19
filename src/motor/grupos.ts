@@ -16,9 +16,11 @@ import {
   type FaseDoSorteioDeDesempate,
 } from "./desempate";
 import { fasesDe, montarChave } from "./mata-mata";
+import { gerarRodadas } from "./rodadas";
 import type {
   DesempateDePosicao,
   LinhaClassificacao,
+  Modalidade,
   Participante,
   Partida,
   Rodada,
@@ -85,13 +87,10 @@ export function distribuirEmGrupos(sorteados: readonly string[], numeroDeGrupos:
 /**
  * As rodadas da fase de grupos, numeradas em conjunto: a rodada n reúne a rodada n de
  * cada grupo. As partidas ganham a letra do grupo e um id único no torneio.
- * gerarRodadas: a geração de rodadas dos pontos corridos (com a modalidade já aplicada).
+ * Cada grupo é um pontos corridos interno, na modalidade dada.
  */
-export function gerarRodadasDosGrupos(
-  grupos: readonly Grupo[],
-  gerarRodadas: (ids: readonly string[]) => Rodada[],
-): Rodada[] {
-  const porGrupo = grupos.map((g) => ({ letra: g.letra, rodadas: gerarRodadas(g.participantes) }));
+export function gerarRodadasDosGrupos(grupos: readonly Grupo[], modalidade: Modalidade): Rodada[] {
+  const porGrupo = grupos.map((g) => ({ letra: g.letra, rodadas: gerarRodadas(g.participantes, modalidade) }));
   const total = Math.max(0, ...porGrupo.map((g) => g.rodadas.length));
   return Array.from({ length: total }, (_, r) => ({
     numero: r + 1,
