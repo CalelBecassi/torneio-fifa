@@ -5,11 +5,14 @@
 // as operações daqui com as regras comuns a toda alteração.
 // Só importa tipos de torneio.ts, para não criar dependência circular.
 
-import { montarChave } from "../chave";
+import { montarChave, podioDe } from "../chave";
 import { comPlacarNoDesempate, comSorteio, desempateEmAndamentoOuResolvido, validarPlacarDoDesempate } from "../desempate";
 import { falha, sucesso, todasAsPartidas, todasComPlacar } from "../estado";
 import {
+  MINIMO_POR_GRUPO,
+  distribuirEmGrupos,
   fasesDaChaveProvisoria,
+  gerarRodadasDosGrupos,
   gruposComClassificacao,
   gruposDesempatados,
   paraMostrar,
@@ -25,6 +28,7 @@ import {
 } from "../grupos";
 import { embaralhar, type Aleatorio } from "../sorteio";
 import type { ErroDeRegra, EstadoTorneio, Placar, Resultado } from "../torneio";
+import type { RegrasDoFormato } from "./regras";
 
 /** Se o estado é de um torneio de grupos e mata-mata: as operações daqui não valem nos outros formatos. */
 function ehGruposEMataMata(estado: EstadoTorneio): boolean {
@@ -158,3 +162,40 @@ export function lancarPlacarDoDesempateDoGrupo(
   const prefixo = prefixoNoGrupo(vigente.grupo, vigente.posicao);
   return sucesso(guardarDesempateDoGrupo(estado, comPlacarNoDesempate(vigente, partidaId, placar, penaltis, prefixo)));
 }
+
+// ── Regras do formato ────────────────────────────────────────────────────
+
+export const regras: RegrasDoFormato = {
+  temRodadas: true,
+
+  /** 3 por grupo (MINIMO_POR_GRUPO), para haver disputa de verdade em cada grupo. */
+  minimoDeParticipantes(estado) {
+    const quantidade = MINIMO_POR_GRUPO * estado.numeroDeGrupos;
+    return {
+      quantidade,
+      mensagem: `Cadastre pelo menos ${quantidade} participantes para iniciar com ${estado.numeroDeGrupos} grupos (${MINIMO_POR_GRUPO} por grupo).`,
+    };
+  },
+
+  iniciar(estado, aleatorio) {
+    const sorteados = embaralhar(
+      estado.participantes.map((p) => p.id),
+      aleatorio,
+    );
+    // Sem potes: a ordem sorteada é distribuída pelos grupos, e cada grupo é um pontos corridos interno.
+    const grupos = distribuirEmGrupos(sorteados, estado.numeroDeGrupos);
+    return sucesso({ ...estado, status: "em-andamento", grupos, rodadas: gerarRodadasDosGrupos(grupos, estado.modalidade) });
+  },
+
+  motivoParaNaoEncerrar(estado) {
+    if (!faseDeGruposEncerrada(estado)) return "Encerre a fase de grupos e jogue o mata-mata antes de encerrar o torneio.";
+    if (estado.chave && podioDe(estado.chave)) return null;
+    return "O mata-mata só pode ser encerrado quando a final e, se houver, a disputa de 3º lugar têm placar.";
+  },
+
+  /** O vencedor da final do mata-mata que vem depois da fase de grupos. */
+  campeoes(estado) {
+    const podio = estado.chave ? podioDe(estado.chave) : null;
+    return podio ? [podio.campeao] : [];
+  },
+};

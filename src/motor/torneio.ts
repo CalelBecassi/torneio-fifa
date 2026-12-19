@@ -3,13 +3,12 @@
 
 import type { LinhaClassificacao } from "./classificacao";
 import type { FaseDoSorteioDeDesempate } from "./desempate";
-import { falha, sucesso, todasAsPartidas, todasComPlacar } from "./estado";
+import { falha, sucesso, todasAsPartidas } from "./estado";
 import * as gruposEMataMata from "./formatos/grupos-e-mata-mata";
+import * as mataMata from "./formatos/mata-mata";
 import * as pontosCorridos from "./formatos/pontos-corridos";
+import type { RegrasDoFormato } from "./formatos/regras";
 import {
-  MINIMO_POR_GRUPO,
-  distribuirEmGrupos,
-  gerarRodadasDosGrupos,
   type DesempateDeGrupo,
   type DesempateDoGrupo,
   type FaseDaChaveProvisoria,
@@ -24,8 +23,6 @@ import {
   semPlacar,
   semWO,
   fasesDe,
-  montarChave,
-  ordemComFolgas,
   podioDe,
   situacaoDoTerceiroDe,
   type ChaveDoMataMata,
@@ -35,8 +32,7 @@ import {
   type SituacaoDoTerceiro,
 } from "./chave";
 import { GOLS_INVALIDOS, golsValidos, placarPadraoDoWO, validarPlacarDoWO } from "./placar";
-import { gerarRodadas } from "./rodadas";
-import { embaralhar, type Aleatorio } from "./sorteio";
+import type { Aleatorio } from "./sorteio";
 
 export type { LinhaClassificacao } from "./classificacao";
 export { desempateEmAndamentoOuResolvido } from "./desempate";
@@ -267,6 +263,27 @@ function alteracao<A extends unknown[]>(
   };
 }
 
+// ── Formatos ─────────────────────────────────────────────────────────────
+
+/**
+ * As regras de cada formato. É a única lista de formatos válidos: a validação das escolhas
+ * e a leitura de um estado guardado consultam este mapa, e o que muda de um formato para
+ * outro é escolhido aqui, num lugar só.
+ */
+const REGRAS_POR_FORMATO: Record<Formato, RegrasDoFormato> = {
+  "pontos-corridos": pontosCorridos.regras,
+  "mata-mata": mataMata.regras,
+  "grupos-e-mata-mata": gruposEMataMata.regras,
+};
+
+function regrasDe(estado: EstadoTorneio): RegrasDoFormato {
+  return REGRAS_POR_FORMATO[estado.formato];
+}
+
+function formatoValido(formato: unknown): formato is Formato {
+  return typeof formato === "string" && Object.prototype.hasOwnProperty.call(REGRAS_POR_FORMATO, formato);
+}
+
 // ── Torneio ──────────────────────────────────────────────────────────────
 
 const ESCOLHAS_PADRAO: EscolhasDoTorneio = { formato: "pontos-corridos", modalidade: "turno-unico", numeroDeGrupos: 2 };
@@ -280,10 +297,6 @@ const FORMATO_INVALIDO: ErroDeRegra = {
   codigo: "formato-invalido",
   mensagem: "Escolha um formato: pontos corridos, mata-mata ou grupos e mata-mata.",
 };
-
-function formatoValido(formato: unknown): formato is Formato {
-  return formato === "pontos-corridos" || formato === "mata-mata" || formato === "grupos-e-mata-mata";
-}
 
 const MODALIDADE_INVALIDA: ErroDeRegra = {
   codigo: "modalidade-invalida",
@@ -425,7 +438,7 @@ export function lerModalidade(escolhida: unknown): Modalidade {
 
 /** Interpreta o formato escolhido (ou guardado): qualquer coisa desconhecida é pontos corridos. */
 export function lerFormato(escolhido: unknown): Formato {
-  return escolhido === "mata-mata" || escolhido === "grupos-e-mata-mata" ? escolhido : "pontos-corridos";
+  return formatoValido(escolhido) ? escolhido : "pontos-corridos";
 }
 
 /** Interpreta o número de grupos escolhido (ou guardado): qualquer coisa que não seja 4 ou 8 vira 2. */
@@ -440,7 +453,7 @@ function numeroDeGruposValido(numero: unknown): numero is NumeroDeGrupos {
 
 /** Se o formato é disputado em rodadas, isto é, se a modalidade se aplica a ele. */
 export function formatoTemRodadas(formato: Formato): boolean {
-  return formato === "pontos-corridos" || formato === "grupos-e-mata-mata";
+  return formatoValido(formato) && REGRAS_POR_FORMATO[formato].temRodadas;
 }
 
 function lerStatus(guardado: unknown): StatusDoTorneio {
@@ -470,46 +483,24 @@ export function statusDoTorneio(estado: EstadoTorneio): StatusDoTorneio {
  * 3 por grupo nos grupos e mata-mata e 2 nos pontos corridos.
  */
 export function minimoDeParticipantes(estado: EstadoTorneio): number {
-  if (estado.formato === "grupos-e-mata-mata") return MINIMO_POR_GRUPO * estado.numeroDeGrupos;
-  return estado.formato === "mata-mata" ? 4 : 2;
+  return regrasDe(estado).minimoDeParticipantes(estado).quantidade;
 }
 
-function mensagemDoMinimo(estado: EstadoTorneio, minimo: number): string {
-  if (estado.formato === "grupos-e-mata-mata") {
-    return `Cadastre pelo menos ${minimo} participantes para iniciar com ${estado.numeroDeGrupos} grupos (${MINIMO_POR_GRUPO} por grupo).`;
-  }
-  const noFormato = estado.formato === "mata-mata" ? " um mata-mata" : "";
-  return `Cadastre pelo menos ${minimo} participantes para iniciar${noFormato}.`;
+/** A mensagem que explica o mínimo de participantes do formato, a mesma da recusa ao iniciar sem ele. */
+export function mensagemDoMinimoDeParticipantes(estado: EstadoTorneio): string {
+  return regrasDe(estado).minimoDeParticipantes(estado).mensagem;
 }
 
 /**
- * Inicia o torneio: sorteia a ordem das partidas, gera as rodadas e trava a lista
- * de participantes. Precisa de pelo menos 2 participantes.
+ * Inicia o torneio: sorteia o que o formato disputa (rodadas, chave ou grupos) e trava a
+ * lista de participantes. Precisa do mínimo de participantes do formato.
  */
 export const iniciarTorneio = alteracao(function iniciarTorneio(estado: EstadoTorneio, aleatorio: Aleatorio): Resultado {
   if (estado.status !== "inscricoes") return falha("torneio-ja-comecou", "O torneio já começou.");
-  const minimo = minimoDeParticipantes(estado);
-  if (estado.participantes.length < minimo) {
-    return falha("participantes-insuficientes", mensagemDoMinimo(estado, minimo));
-  }
-  if (estado.formato === "mata-mata") {
-    // O sorteio decide a ordem e, com ela, quem fica de folga quando o número não é potência de 2.
-    const sorteados = embaralhar(
-      estado.participantes.map((p) => p.id),
-      aleatorio,
-    );
-    return sucesso({ ...estado, status: "em-andamento", chave: montarChave(ordemComFolgas(sorteados)) });
-  }
-  const sorteados = embaralhar(
-    estado.participantes.map((p) => p.id),
-    aleatorio,
-  );
-  if (estado.formato === "grupos-e-mata-mata") {
-    // Sem potes: a ordem sorteada é distribuída pelos grupos, e cada grupo é um pontos corridos interno.
-    const grupos = distribuirEmGrupos(sorteados, estado.numeroDeGrupos);
-    return sucesso({ ...estado, status: "em-andamento", grupos, rodadas: gerarRodadasDosGrupos(grupos, estado.modalidade) });
-  }
-  return sucesso({ ...estado, status: "em-andamento", rodadas: gerarRodadas(sorteados, estado.modalidade) });
+  const regras = regrasDe(estado);
+  const minimo = regras.minimoDeParticipantes(estado);
+  if (estado.participantes.length < minimo.quantidade) return falha("participantes-insuficientes", minimo.mensagem);
+  return regras.iniciar(estado, aleatorio);
 });
 
 /** As fases do mata-mata em ordem (da 1ª à final); vazia fora do mata-mata ou antes de iniciar. */
@@ -904,35 +895,26 @@ export const removerParticipante = alteracao(function removerParticipante(estado
 // ── Encerramento ─────────────────────────────────────────────────────────
 
 /**
- * O torneio pode ser encerrado: nos pontos corridos, quando todas as partidas têm placar e
- * o 1º lugar está decidido; no mata-mata (inclusive o que vem depois da fase de grupos),
- * quando a final e, se houver, a disputa de 3º lugar têm placar.
+ * Por que o torneio ainda não pode ser encerrado; null quando pode. Cada formato diz o que
+ * falta: nos pontos corridos, placar em todas as partidas e o 1º lugar decidido; no
+ * mata-mata (inclusive o que vem depois da fase de grupos), placar na final e, se houver,
+ * na disputa de 3º lugar.
  */
+function motivoParaNaoEncerrar(estado: EstadoTorneio): string | null {
+  const motivo = regrasDe(estado).motivoParaNaoEncerrar(estado);
+  if (motivo !== null || estado.status === "em-andamento") return motivo;
+  return "O torneio só pode ser encerrado enquanto está em andamento.";
+}
+
+/** O torneio pode ser encerrado: está em andamento e o formato não aponta nada pendente. */
 export function podeEncerrar(estado: EstadoTorneio): boolean {
-  if (estado.status !== "em-andamento") return false;
-  if (temMataMata(estado)) return estado.chave !== null && podioDe(estado.chave) !== null;
-  if (estado.formato !== "pontos-corridos" || !todasComPlacar(estado)) return false;
-  const { tipo } = situacaoDoDesempate(estado);
-  return tipo === "sem-empate" || tipo === "resolvido";
-}
-
-/** Se o torneio termina num mata-mata: o formato mata-mata ou os grupos e mata-mata. */
-function temMataMata(estado: EstadoTorneio): boolean {
-  return estado.formato === "mata-mata" || estado.formato === "grupos-e-mata-mata";
-}
-
-function motivoParaNaoEncerrar(estado: EstadoTorneio): string {
-  if (estado.formato === "grupos-e-mata-mata" && !faseDeGruposEncerrada(estado)) {
-    return "Encerre a fase de grupos e jogue o mata-mata antes de encerrar o torneio.";
-  }
-  return temMataMata(estado)
-    ? "O mata-mata só pode ser encerrado quando a final e, se houver, a disputa de 3º lugar têm placar."
-    : "O torneio só pode ser encerrado quando todas as partidas têm placar e o 1º lugar está decidido.";
+  return motivoParaNaoEncerrar(estado) === null;
 }
 
 /** Encerra o torneio. Depois disso, nenhuma alteração é aceita. */
 export const encerrarTorneio = alteracao(function encerrarTorneio(estado: EstadoTorneio): Resultado {
-  if (!podeEncerrar(estado)) return falha("nao-pode-encerrar", motivoParaNaoEncerrar(estado));
+  const motivo = motivoParaNaoEncerrar(estado);
+  if (motivo !== null) return falha("nao-pode-encerrar", motivo);
   return sucesso({ ...estado, status: "encerrado" });
 });
 
@@ -943,15 +925,7 @@ export const encerrarTorneio = alteracao(function encerrarTorneio(estado: Estado
  */
 export function campeoes(estado: EstadoTorneio): string[] {
   if (estado.status !== "encerrado") return [];
-  if (temMataMata(estado)) {
-    const premiados = podio(estado);
-    return premiados ? [premiados.campeao] : [];
-  }
-  const situacao = situacaoDoDesempate(estado);
-  if (situacao.tipo === "resolvido") return [...situacao.campeoes];
-  return classificacao(estado)
-    .filter((l) => l.posicao === 1)
-    .map((l) => l.participanteId);
+  return regrasDe(estado).campeoes(estado);
 }
 
 /**

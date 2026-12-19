@@ -18,8 +18,10 @@ import {
   type FaseDoSorteioDeDesempate,
 } from "../desempate";
 import { falha, sucesso, todasAsPartidas, todasComPlacar } from "../estado";
+import { gerarRodadas } from "../rodadas";
 import { embaralhar, type Aleatorio } from "../sorteio";
 import type { EscolhaDeDesempate, EstadoTorneio, Placar, Resultado, SituacaoDoDesempate } from "../torneio";
+import type { RegrasDoFormato } from "./regras";
 
 /** Nos pontos corridos, o desempate decide o 1º lugar. */
 const POSICAO_DOS_PONTOS_CORRIDOS = 1;
@@ -112,3 +114,37 @@ export function lancarPlacarDoDesempate(
   const placar = { primeiro: golsPrimeiro, segundo: golsSegundo };
   return sucesso({ ...estado, desempate: comPlacarNoDesempate(desempate, partidaId, placar, penaltis) });
 }
+
+// ── Regras do formato ────────────────────────────────────────────────────
+
+export const regras: RegrasDoFormato = {
+  temRodadas: true,
+
+  minimoDeParticipantes: () => ({
+    quantidade: 2,
+    mensagem: "Cadastre pelo menos 2 participantes para iniciar.",
+  }),
+
+  iniciar(estado, aleatorio) {
+    const sorteados = embaralhar(
+      estado.participantes.map((p) => p.id),
+      aleatorio,
+    );
+    return sucesso({ ...estado, status: "em-andamento", rodadas: gerarRodadas(sorteados, estado.modalidade) });
+  },
+
+  motivoParaNaoEncerrar(estado) {
+    const { tipo } = situacaoDoDesempate(estado);
+    if (todasComPlacar(estado) && (tipo === "sem-empate" || tipo === "resolvido")) return null;
+    return "O torneio só pode ser encerrado quando todas as partidas têm placar e o 1º lugar está decidido.";
+  },
+
+  /** O 1º colocado, o vencedor da partida de desempate ou, com posição dividida, todos os empatados no 1º lugar. */
+  campeoes(estado) {
+    const situacao = situacaoDoDesempate(estado);
+    if (situacao.tipo === "resolvido") return [...situacao.campeoes];
+    return classificacao(estado)
+      .filter((l) => l.posicao === 1)
+      .map((l) => l.participanteId);
+  },
+};
