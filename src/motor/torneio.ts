@@ -50,11 +50,13 @@ import {
   type SituacaoDoTerceiro,
 } from "./mata-mata";
 import { GOLS_INVALIDOS, golsValidos, placarPadraoDoWO, validarPlacarDoWO } from "./placar";
+import { embaralhar, type Aleatorio } from "./sorteio";
 
 export { desempateEmAndamentoOuResolvido } from "./desempate";
 export type { FaseDoSorteioDeDesempate } from "./desempate";
 export { cruzamentoDosGrupos } from "./grupos";
 export { placarPadraoDoWO } from "./placar";
+export type { Aleatorio } from "./sorteio";
 export type {
   DesempateDeGrupo,
   DesempateDoGrupo,
@@ -236,9 +238,6 @@ export type SituacaoDoDesempate =
       campeoes: string[];
       partidas: PartidaDeDesempate[];
     };
-
-/** Fonte de aleatoriedade: devolve um número em [0, 1), como Math.random. */
-export type Aleatorio = () => number;
 
 export type CodigoDeErro =
   | "nome-obrigatorio"
@@ -502,16 +501,6 @@ export function statusDoTorneio(estado: EstadoTorneio): StatusDoTorneio {
 }
 
 // ── Início e rodadas ─────────────────────────────────────────────────────
-
-/** Embaralha uma cópia da lista (Fisher-Yates) com a fonte de aleatoriedade dada. */
-function embaralhar<T>(lista: readonly T[], aleatorio: Aleatorio): T[] {
-  const copia = [...lista];
-  for (let i = copia.length - 1; i > 0; i--) {
-    const j = Math.floor(aleatorio() * (i + 1));
-    [copia[i], copia[j]] = [copia[j]!, copia[i]!];
-  }
-  return copia;
-}
 
 /**
  * Gera um turno de pontos corridos pelo método do círculo: o primeiro fica fixo e os
