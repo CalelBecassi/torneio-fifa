@@ -1,15 +1,16 @@
 // Parte interna do motor: a fase de grupos do formato grupos e mata-mata.
 // Não é importada fora do motor: tudo passa pela entrada pública, torneio.ts.
-// Só importa tipos de torneio.ts; o que precisa do resto do motor (geração de
-// rodadas, classificação) recebe como parâmetro, para não criar dependência circular.
-// Reaproveita a montagem do mata-mata (mata-mata.ts), para a chave provisória, e o
-// mecanismo de desempate de uma posição (desempate.ts), para os desempates dos grupos.
+// Só importa tipos de torneio.ts, para não criar dependência circular.
+// Cada grupo é um pontos corridos interno: usa a geração de rodadas (rodadas.ts) e a
+// classificação (classificacao.ts). Reaproveita a montagem do mata-mata (mata-mata.ts),
+// para a chave provisória, e o mecanismo de desempate de uma posição (desempate.ts),
+// para os desempates dos grupos.
 
+import { classificarPorCriterios, empatadosNaPosicao, type LinhaClassificacao } from "./classificacao";
 import {
   aplicarDesempate,
   desempateEmAndamentoOuResolvido,
   desempateValido,
-  empatadosNaPosicao,
   fasesDoMataMata,
   novoDesempate,
   situacaoNaPosicao,
@@ -19,7 +20,6 @@ import { fasesDe, montarChave } from "./mata-mata";
 import { gerarRodadas } from "./rodadas";
 import type {
   DesempateDePosicao,
-  LinhaClassificacao,
   Modalidade,
   Participante,
   Partida,
@@ -128,14 +128,13 @@ export function rodadasComFolgas(grupos: readonly Grupo[], rodadas: readonly Rod
 }
 
 /**
- * Cada grupo com a sua classificação, só com os seus participantes e as suas partidas.
- * classificar: a classificação dos pontos corridos (pontos e critérios de desempate).
+ * Cada grupo com a sua classificação (pontos e critérios de desempate), só com os seus
+ * participantes e as suas partidas.
  */
 export function gruposComClassificacao(
   grupos: readonly Grupo[],
   participantes: readonly Participante[],
   partidas: readonly Partida[],
-  classificar: (participantes: readonly Participante[], partidas: readonly Partida[]) => LinhaClassificacao[],
 ): GrupoPorCriterios[] {
   return grupos.map((grupo) => {
     const membros = new Set(grupo.participantes);
@@ -143,7 +142,7 @@ export function gruposComClassificacao(
     return {
       letra: grupo.letra,
       participantes: [...grupo.participantes],
-      classificacao: classificar(
+      classificacao: classificarPorCriterios(
         participantes.filter((p) => membros.has(p.id)),
         doGrupo,
       ),

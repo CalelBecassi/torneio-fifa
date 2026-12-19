@@ -3,12 +3,12 @@
 // Não é importada fora do motor: tudo passa pela entrada pública, torneio.ts.
 // Só importa tipos de torneio.ts, para não criar dependência circular.
 
+import { empatadosNaPosicao, type LinhaClassificacao } from "./classificacao";
 import { validarPlacarComPenaltis, vencedorDe } from "./placar";
 import type {
   DesempateDePosicao,
   ErroDeRegra,
   EscolhaDeDesempate,
-  LinhaClassificacao,
   PartidaDeDesempate,
   Placar,
   SituacaoDoDesempate,
@@ -17,12 +17,6 @@ import type {
 // O mecanismo de desempate recebe uma classificação (só pelos critérios), a posição a
 // decidir e o desempate guardado para ela. Quem chama garante que todas as partidas que
 // contam para essa classificação já têm placar; antes disso, passa uma classificação vazia.
-
-/** Ids empatados em todos os critérios na posição dada, ou [] se ninguém divide essa posição. */
-export function empatadosNaPosicao(linhas: readonly LinhaClassificacao[], posicao: number): string[] {
-  const naPosicao = linhas.filter((l) => l.posicao === posicao);
-  return naPosicao.length >= 2 ? naPosicao.map((l) => l.participanteId) : [];
-}
 
 /** O desempate guardado, se ainda corresponde à posição e aos empatados de agora (um placar corrigido pode desfazê-lo). */
 export function desempateValido(
