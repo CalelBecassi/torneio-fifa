@@ -26,6 +26,7 @@ import {
   lerFormato,
   lerModalidade,
   lerNumeroDeGrupos,
+  mensagemDoMinimoDeParticipantes,
   minimoDeParticipantes,
   modalidadeDoTorneio,
   numeroDeGruposDoTorneio,
@@ -457,9 +458,10 @@ async function aoEncerrarFaseDeGrupos(): Promise<void> {
 }
 
 async function aoEncerrarTorneio(): Promise<void> {
-  const mataMata = tela.torneio !== null && formatoDoTorneio(tela.torneio.estado) !== "pontos-corridos";
+  // Um torneio que termina numa chave não tem desempate do 1º lugar a travar.
+  const terminaNaChave = tela.torneio !== null && fasesDaChave(tela.torneio.estado).length > 0;
   const confirmou = window.confirm(
-    mataMata
+    terminaNaChave
       ? "Encerrar o torneio?\n\nO campeão será anunciado e nenhum placar poderá mais ser alterado."
       : "Encerrar o torneio?\n\nO campeão será anunciado e nada mais poderá ser alterado: nem placares, nem o desempate.",
   );
@@ -563,7 +565,8 @@ function conteudo(): HTMLElement {
     main.append(tela.sessao ? formularioDeCriacao() : vazio("O organizador ainda não criou o torneio."));
   } else {
     const estado = tela.torneio.estado;
-    const noMataMata = formatoDoTorneio(estado) === "mata-mata" || faseDeGruposEncerrada(estado);
+    // Com a chave montada (mata-mata iniciado ou fase de grupos encerrada), a página mostra o mata-mata.
+    const noMataMata = fasesDaChave(estado).length > 0;
     if (statusDoTorneio(estado) !== "inscricoes" && noMataMata) {
       if (statusDoTorneio(estado) === "encerrado") main.append(secaoCampeao(estado));
       const novoTorneio = secaoNovoTorneio(estado);
@@ -836,7 +839,7 @@ function secaoEncerramento(estado: EstadoTorneio): HTMLElement | null {
     el(
       "p",
       { class: "suave" },
-      formatoDoTorneio(estado) !== "pontos-corridos"
+      fasesDaChave(estado).length > 0
         ? situacaoDoTerceiroLugar(estado).partida
           ? "A final e a disputa de 3º lugar têm placar. Revise os placares e encerre para anunciar o pódio."
           : "A final tem placar. Revise os placares e encerre para anunciar o campeão."
@@ -1520,9 +1523,7 @@ function secaoParticipantes(estado: EstadoTorneio): HTMLElement {
           "p",
           { class: "suave" },
           lista.length < minimo
-            ? `Cadastre pelo menos ${minimo} participantes para iniciar${
-                formatoDoTorneio(estado) === "grupos-e-mata-mata" ? " (3 por grupo)" : ""
-              }.`
+            ? mensagemDoMinimoDeParticipantes(estado)
             : formatoDoTorneio(estado) === "grupos-e-mata-mata"
               ? "Ao iniciar, os grupos e as partidas são sorteados e a lista de participantes não muda mais."
               : "Ao iniciar, as partidas são sorteadas e a lista de participantes não muda mais.",
