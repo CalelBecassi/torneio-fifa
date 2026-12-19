@@ -1,4 +1,4 @@
-// Mata-mata: a chave, suas fases e o avanço dos vencedores.
+// Chave: as partidas eliminatórias do mata-mata, suas fases e o avanço dos vencedores.
 // Parte interna do motor: a tela e os testes usam só a entrada pública (torneio.ts).
 // Trabalha sobre a chave guardada, sem conhecer o resto do estado do torneio.
 

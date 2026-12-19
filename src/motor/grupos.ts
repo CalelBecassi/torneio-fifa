@@ -2,7 +2,7 @@
 // Não é importada fora do motor: tudo passa pela entrada pública, torneio.ts.
 // Só importa tipos de torneio.ts, para não criar dependência circular.
 // Cada grupo é um pontos corridos interno: usa a geração de rodadas (rodadas.ts) e a
-// classificação (classificacao.ts). Reaproveita a montagem do mata-mata (mata-mata.ts),
+// classificação (classificacao.ts). Reaproveita a montagem da chave (chave.ts),
 // para a chave provisória, e o mecanismo de desempate de uma posição (desempate.ts),
 // para os desempates dos grupos.
 
@@ -16,7 +16,7 @@ import {
   situacaoNaPosicao,
   type FaseDoSorteioDeDesempate,
 } from "./desempate";
-import { fasesDe, montarChave } from "./mata-mata";
+import { fasesDe, montarChave } from "./chave";
 import { gerarRodadas } from "./rodadas";
 import type {
   DesempateDePosicao,

@@ -6,6 +6,8 @@ import {
   formatoDoTorneio,
   iniciarTorneio,
   lerEstado,
+  mensagemDoMinimoDeParticipantes,
+  minimoDeParticipantes,
   modalidadeDoTorneio,
   statusDoTorneio,
   type EstadoTorneio,
@@ -142,4 +144,25 @@ describe("modalidade inválida ao alterar", () => {
       erro: { codigo: "modalidade-invalida" },
     });
   });
+});
+
+describe("mínimo de participantes de cada formato", () => {
+  const casos = [
+    { escolhas: { formato: "pontos-corridos" }, minimo: 2, mensagem: "Cadastre pelo menos 2 participantes para iniciar." },
+    { escolhas: { formato: "mata-mata" }, minimo: 4, mensagem: "Cadastre pelo menos 4 participantes para iniciar um mata-mata." },
+    {
+      escolhas: { formato: "grupos-e-mata-mata", numeroDeGrupos: 4 },
+      minimo: 12,
+      mensagem: "Cadastre pelo menos 12 participantes para iniciar com 4 grupos (3 por grupo).",
+    },
+  ] as const;
+
+  for (const { escolhas, minimo, mensagem } of casos) {
+    it(`${escolhas.formato}: exige ${minimo} e explica o mínimo com a mesma mensagem da recusa ao iniciar`, () => {
+      const estado = comParticipantes(estadoDe(criarTorneio("Copa", escolhas)), 1);
+      expect(minimoDeParticipantes(estado)).toBe(minimo);
+      expect(mensagemDoMinimoDeParticipantes(estado)).toBe(mensagem);
+      expect(iniciarTorneio(estado, () => 0)).toEqual({ ok: false, erro: { codigo: "participantes-insuficientes", mensagem } });
+    });
+  }
 });
