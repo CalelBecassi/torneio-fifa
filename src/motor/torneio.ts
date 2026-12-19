@@ -1,6 +1,7 @@
 // Motor do torneio: todas as regras do domínio, sem banco, rede ou tela.
 // O vocabulário segue o GLOSSARY.md.
 
+import { classificarPorCriterios, type LinhaClassificacao } from "./classificacao";
 import {
   aplicarDesempate,
   comPlacarNoDesempate,
@@ -50,11 +51,15 @@ import {
   type SituacaoDoTerceiro,
 } from "./mata-mata";
 import { GOLS_INVALIDOS, golsValidos, placarPadraoDoWO, validarPlacarDoWO } from "./placar";
+import { gerarRodadas } from "./rodadas";
+import { embaralhar, type Aleatorio } from "./sorteio";
 
+export type { LinhaClassificacao } from "./classificacao";
 export { desempateEmAndamentoOuResolvido } from "./desempate";
 export type { FaseDoSorteioDeDesempate } from "./desempate";
 export { cruzamentoDosGrupos } from "./grupos";
 export { placarPadraoDoWO } from "./placar";
+export type { Aleatorio } from "./sorteio";
 export type {
   DesempateDeGrupo,
   DesempateDoGrupo,
@@ -91,22 +96,6 @@ export interface Partida {
   placar: Placar | null;
   /** Id do participante que não jogou, quando a partida foi W.O.; null numa partida normal. */
   wo: string | null;
-}
-
-/** Uma linha da classificação. */
-export interface LinhaClassificacao {
-  /** Participantes empatados ocupam a mesma posição. */
-  posicao: number;
-  participanteId: string;
-  nome: string;
-  pontos: number;
-  jogos: number;
-  vitorias: number;
-  empates: number;
-  derrotas: number;
-  golsPro: number;
-  golsContra: number;
-  saldo: number;
 }
 
 export interface Rodada {
@@ -236,9 +225,6 @@ export type SituacaoDoDesempate =
       campeoes: string[];
       partidas: PartidaDeDesempate[];
     };
-
-/** Fonte de aleatoriedade: devolve um número em [0, 1), como Math.random. */
-export type Aleatorio = () => number;
 
 export type CodigoDeErro =
   | "nome-obrigatorio"
@@ -503,67 +489,6 @@ export function statusDoTorneio(estado: EstadoTorneio): StatusDoTorneio {
 
 // ── Início e rodadas ─────────────────────────────────────────────────────
 
-/** Embaralha uma cópia da lista (Fisher-Yates) com a fonte de aleatoriedade dada. */
-function embaralhar<T>(lista: readonly T[], aleatorio: Aleatorio): T[] {
-  const copia = [...lista];
-  for (let i = copia.length - 1; i > 0; i--) {
-    const j = Math.floor(aleatorio() * (i + 1));
-    [copia[i], copia[j]] = [copia[j]!, copia[i]!];
-  }
-  return copia;
-}
-
-/**
- * Gera um turno de pontos corridos pelo método do círculo: o primeiro fica fixo e os
- * demais giram. Com número ímpar, uma vaga vazia vira a folga de cada rodada, então
- * cada participante folga exatamente uma vez.
- */
-function gerarTurno(ids: readonly string[]): Rodada[] {
-  const vagas: (string | null)[] = ids.length % 2 === 0 ? [...ids] : [...ids, null];
-  const total = vagas.length;
-  const rodadas: Rodada[] = [];
-  for (let r = 0; r < total - 1; r++) {
-    const partidas: Partida[] = [];
-    let folga: string | null = null;
-    for (let i = 0; i < total / 2; i++) {
-      const a = vagas[i]!;
-      const b = vagas[total - 1 - i]!;
-      if (a === null || b === null) {
-        folga = a ?? b;
-        continue;
-      }
-      // Alterna quem aparece primeiro, para ninguém ficar sempre do mesmo lado.
-      const [primeiro, segundo] = (r + i) % 2 === 0 ? [a, b] : [b, a];
-      partidas.push({ id: `r${r + 1}-${partidas.length + 1}`, primeiro, segundo, placar: null, wo: null });
-    }
-    rodadas.push({ numero: r + 1, partidas, folga });
-    // Gira todos menos o primeiro.
-    vagas.splice(1, 0, vagas.pop()!);
-  }
-  return rodadas;
-}
-
-/**
- * O segundo turno: repete as partidas do primeiro, na mesma ordem, depois dele.
- * Os lados se invertem, para quem apareceu primeiro aparecer em segundo.
- */
-function gerarReturno(turno: readonly Rodada[]): Rodada[] {
-  return turno.map((rodada) => {
-    const numero = rodada.numero + turno.length;
-    return {
-      numero,
-      folga: rodada.folga,
-      partidas: rodada.partidas.map((partida, i) => ({
-        id: `r${numero}-${i + 1}`,
-        primeiro: partida.segundo,
-        segundo: partida.primeiro,
-        placar: null,
-        wo: null,
-      })),
-    };
-  });
-}
-
 /**
  * Quantos participantes o formato exige para iniciar: 4 no mata-mata (para haver semifinal),
  * 3 por grupo nos grupos e mata-mata e 2 nos pontos corridos.
@@ -603,16 +528,12 @@ export const iniciarTorneio = alteracao(function iniciarTorneio(estado: EstadoTo
     estado.participantes.map((p) => p.id),
     aleatorio,
   );
-  const gerarRodadas = (ids: readonly string[]) => {
-    const turno = gerarTurno(ids);
-    return estado.modalidade === "turno-e-returno" ? [...turno, ...gerarReturno(turno)] : turno;
-  };
   if (estado.formato === "grupos-e-mata-mata") {
     // Sem potes: a ordem sorteada é distribuída pelos grupos, e cada grupo é um pontos corridos interno.
     const grupos = distribuirEmGrupos(sorteados, estado.numeroDeGrupos);
-    return sucesso({ ...estado, status: "em-andamento", grupos, rodadas: gerarRodadasDosGrupos(grupos, gerarRodadas) });
+    return sucesso({ ...estado, status: "em-andamento", grupos, rodadas: gerarRodadasDosGrupos(grupos, estado.modalidade) });
   }
-  return sucesso({ ...estado, status: "em-andamento", rodadas: gerarRodadas(sorteados) });
+  return sucesso({ ...estado, status: "em-andamento", rodadas: gerarRodadas(sorteados, estado.modalidade) });
 });
 
 /** As fases do mata-mata em ordem (da 1ª à final); vazia fora do mata-mata ou antes de iniciar. */
@@ -858,16 +779,6 @@ export const apagarPlacar = alteracao(function apagarPlacar(estado: EstadoTornei
 
 // ── Classificação ────────────────────────────────────────────────────────
 
-const PONTOS_VITORIA = 3;
-const PONTOS_EMPATE = 1;
-
-type Estatisticas = Omit<LinhaClassificacao, "posicao" | "participanteId" | "nome">;
-
-/** Pontos, vitórias, saldo e gols marcados, nessa ordem; negativo se `a` fica na frente. */
-function compararPorCriterios(a: Estatisticas, b: Estatisticas): number {
-  return b.pontos - a.pontos || b.vitorias - a.vitorias || b.saldo - a.saldo || b.golsPro - a.golsPro;
-}
-
 /**
  * A classificação atual, com todos os participantes desde o início.
  * Ordem: pontos, vitórias, saldo de gols, gols marcados e confronto direto (uma
@@ -882,67 +793,6 @@ export function classificacao(estado: EstadoTorneio): LinhaClassificacao[] {
 /** A classificação só pelos critérios, sem considerar o desempate do 1º lugar. */
 function classificacaoPorCriterios(estado: EstadoTorneio): LinhaClassificacao[] {
   return classificarPorCriterios(estado.participantes, todasAsPartidas(estado));
-}
-
-/** A classificação dos participantes dados, só pelos critérios, contando as partidas dadas. */
-function classificarPorCriterios(
-  participantes: readonly Participante[],
-  partidas: readonly Partida[],
-): LinhaClassificacao[] {
-  const linhas = estatisticas(participantes, partidas);
-
-  // sort é estável: empatados mantêm a ordem de cadastro.
-  const ordenadas = [...linhas.values()].sort(compararPorCriterios);
-  const resultado: LinhaClassificacao[] = [];
-  let posicao = 1;
-  for (const empatados of agruparEmpatados(ordenadas, compararPorCriterios)) {
-    resultado.push(...desempatarPorConfronto(empatados, partidas, posicao));
-    posicao += empatados.length;
-  }
-  return resultado;
-}
-
-/** Divide uma lista já ordenada em grupos consecutivos que empatam na comparação dada. */
-function agruparEmpatados<T>(ordenadas: readonly T[], comparar: (a: T, b: T) => number): T[][] {
-  const grupos: T[][] = [];
-  for (const item of ordenadas) {
-    const ultimo = grupos[grupos.length - 1];
-    if (ultimo && comparar(ultimo[0]!, item) === 0) ultimo.push(item);
-    else grupos.push([item]);
-  }
-  return grupos;
-}
-
-/**
- * Ordena e posiciona empatados pelo confronto direto, a partir da posição dada: uma
- * mini-classificação só com as partidas entre eles. Se ela separa só alguns, é refeita
- * só entre os que continuam empatados, até separar todos ou não haver mais diferença
- * (posição dividida).
- */
-function desempatarPorConfronto(
-  empatados: LinhaClassificacao[],
-  partidas: readonly Partida[],
-  posicao: number,
-): LinhaClassificacao[] {
-  const ids = new Set(empatados.map((l) => l.participanteId));
-  const confronto = estatisticas(
-    empatados.map((l) => ({ id: l.participanteId, nome: l.nome })),
-    partidas.filter((p) => ids.has(p.primeiro) && ids.has(p.segundo)),
-  );
-  const doConfronto = (l: LinhaClassificacao) => confronto.get(l.participanteId)!;
-  const compararConfronto = (a: LinhaClassificacao, b: LinhaClassificacao) =>
-    compararPorCriterios(doConfronto(a), doConfronto(b));
-  const grupos = agruparEmpatados([...empatados].sort(compararConfronto), compararConfronto);
-  if (grupos.length === 1) {
-    for (const linha of empatados) linha.posicao = posicao;
-    return empatados;
-  }
-  const resultado: LinhaClassificacao[] = [];
-  for (const grupo of grupos) {
-    resultado.push(...desempatarPorConfronto(grupo, partidas, posicao));
-    posicao += grupo.length;
-  }
-  return resultado;
 }
 
 // ── Desempate do 1º lugar dos pontos corridos ────────────────────────────
@@ -1045,7 +895,6 @@ function gruposComDesempates(estado: EstadoTorneio): GrupoDesempatado[] {
     estado.grupos,
     estado.participantes,
     estado.status === "inscricoes" ? [] : todasAsPartidas(estado),
-    classificarPorCriterios,
   );
   return gruposDesempatados(porCriterios, estado.desempatesDosGrupos);
 }
@@ -1116,57 +965,6 @@ export const lancarPlacarDoDesempateDoGrupo = alteracao(function lancarPlacarDoD
   const prefixo = prefixoNoGrupo(vigente.grupo, vigente.posicao);
   return sucesso(guardarDesempateDoGrupo(estado, comPlacarNoDesempate(vigente, partidaId, placar, penaltis, prefixo)));
 });
-
-
-/** Estatísticas de cada participante, contando só as partidas dadas que já têm placar. */
-function estatisticas(
-  participantes: readonly Participante[],
-  partidas: readonly Partida[],
-): Map<string, LinhaClassificacao> {
-  const linhas = new Map<string, LinhaClassificacao>(
-    participantes.map((p) => [
-      p.id,
-      {
-        posicao: 0,
-        participanteId: p.id,
-        nome: p.nome,
-        pontos: 0,
-        jogos: 0,
-        vitorias: 0,
-        empates: 0,
-        derrotas: 0,
-        golsPro: 0,
-        golsContra: 0,
-        saldo: 0,
-      },
-    ]),
-  );
-
-  const registrar = (id: string, marcados: number, sofridos: number) => {
-    const linha = linhas.get(id);
-    if (!linha) return;
-    linha.jogos += 1;
-    linha.golsPro += marcados;
-    linha.golsContra += sofridos;
-    linha.saldo = linha.golsPro - linha.golsContra;
-    if (marcados > sofridos) {
-      linha.vitorias += 1;
-      linha.pontos += PONTOS_VITORIA;
-    } else if (marcados === sofridos) {
-      linha.empates += 1;
-      linha.pontos += PONTOS_EMPATE;
-    } else {
-      linha.derrotas += 1;
-    }
-  };
-
-  for (const partida of partidas) {
-    if (!partida.placar) continue;
-    registrar(partida.primeiro, partida.placar.primeiro, partida.placar.segundo);
-    registrar(partida.segundo, partida.placar.segundo, partida.placar.primeiro);
-  }
-  return linhas;
-}
 
 /** O nome atual de um participante, a partir do id usado nas partidas. */
 export function nomeDoParticipante(estado: EstadoTorneio, id: string): string {
