@@ -49,7 +49,7 @@ import {
   type FaseDaChave,
   type Podio,
   type SituacaoDoTerceiro,
-} from "./mata-mata";
+} from "./chave";
 import { GOLS_INVALIDOS, golsValidos, placarPadraoDoWO, validarPlacarDoWO } from "./placar";
 import { gerarRodadas } from "./rodadas";
 import { embaralhar, type Aleatorio } from "./sorteio";
@@ -73,7 +73,7 @@ export type {
   VagaDaChave,
 } from "./grupos";
 
-export type { ChaveDoMataMata, DecisaoDoTerceiro, FaseDaChave, PartidaDaChave, Podio, SituacaoDoTerceiro } from "./mata-mata";
+export type { ChaveDoMataMata, DecisaoDoTerceiro, FaseDaChave, PartidaDaChave, Podio, SituacaoDoTerceiro } from "./chave";
 
 export interface Participante {
   /** Identificador estável: o nome pode mudar, o id não. */
@@ -556,7 +556,7 @@ export const lancarPlacarDoMataMata = alteracao(function lancarPlacarDoMataMata(
   return alterarChave(estado, (chave) => comPlacar(chave, partidaId, { primeiro: golsPrimeiro, segundo: golsSegundo }, penaltis));
 });
 
-/** Aplica uma mudança à chave de um mata-mata em andamento; as regras da mudança ficam em mata-mata.ts. */
+/** Aplica uma mudança à chave de um mata-mata em andamento; as regras da mudança ficam em chave.ts. */
 function alterarChave(estado: EstadoTorneio, mudanca: (chave: ChaveDoMataMata) => ChaveDoMataMata | FalhaNaChave): Resultado {
   if (estado.status !== "em-andamento" || !estado.chave) {
     return falha("torneio-nao-comecou", "Os placares só podem ser lançados depois que o torneio começa.");
